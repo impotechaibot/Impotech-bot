@@ -1014,7 +1014,7 @@
         "কালার ভ্যারিয়েন্ট ১: White Low Beam / Yellow High Beam",
         "কালার ভ্যারিয়েন্ট ২: White Low Beam / White High Beam"
       ],
-      "stockStatus": "IN_STOCK",
+      "stockStatus": "OUT_OF_STOCK",
       "tags": [
         "H4_LED",
         "Headlight",
@@ -1079,6 +1079,6 @@
       ]
     }
   ],
-  "updatedAt": "2026-11-19T02:57:35Z",
-  "version": 48
+  "updatedAt": "2026-12-08T03:35:45Z",
+  "version": 49
 }
