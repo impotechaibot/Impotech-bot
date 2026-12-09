@@ -9,8 +9,8 @@
     "advanceRequired": false,
     "method": "CASH_ON_DELIVERY"
   },
-  "version": 55,
-  "updatedAt": "2026-12-09T10:02:46Z",
+  "version": 56,
+  "updatedAt": "2026-12-09T15:25:12Z",
   "products": [
     {
       "category": "বাইক এক্সেসরিজ",
@@ -836,6 +836,20 @@
       "id": "faq_644503",
       "keywords": [],
       "question": "LED Headlight-এর জন্য Cash On Delivery উপলব্ধ আছে কিনা? / ক্যাশ অন ডেলিভারিতে নেওয়া যাবে কি? / প্রোডাক্ট হাতে পেয়ে টাকা দেওয়া যাবে?"
+    },
+    {
+      "answer": "স্যার, আমাদের H4 LED Mini Projector Headlight-এর বর্তমান প্রাইস ও বিস্তারিত তথ্য দেখতে সরাসরি আমাদের ওয়েবসাইট ভিজিট করুন: https://impotech.shop — ওয়েবসাইট থেকে কোনো অগ্রিম টাকা ছাড়াই সরাসরি ক্যাশ অন ডেলিভারিতে অর্ডার করতে পারবেন। ধন্যবাদ!\n#H4Price #Impotech",
+      "category": "GENERAL",
+      "id": "faq_621912",
+      "keywords": [],
+      "question": "H4 price / H4 দাম কত / H4 প্রাইস"
+    },
+    {
+      "answer": "জি স্যার, আমাদের এই 60W LED Mini Projector Headlight-এ পাচ্ছেন ৪০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি (400 Days Replacement Warranty)! ওয়ারেন্টিসহ অরিজিনাল প্রোডাক্টটি সরাসরি অর্ডার করতে ভিজিট করুন: https://impotech.shop — ওয়েবসাইট থেকে অর্ডার করলে আপনার ইনভয়েস ও ফোন নম্বর অনুযায়ী ওয়ারেন্টি রেকর্ড সংরক্ষিত থাকবে এবং সারাদেশে ক্যাশ অন ডেলিভারিতে প্রোডাক্টটি হাতে পেয়ে যাবেন।\n#400DaysWarranty #60WLEDHeadlight #Impotech",
+      "category": "GENERAL",
+      "id": "faq_451978",
+      "keywords": [],
+      "question": "ওয়ারেন্টি সহ 60W LED Headlight পাব কিভাবে? / 60W LED Headlight-এ কি কোনো ওয়ারেন্টি আছে? / ওয়ারেন্টি কত দিনের?"
     }
   ]
 }
