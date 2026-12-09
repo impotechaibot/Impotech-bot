@@ -1,0 +1,630 @@
+'use strict';
+
+const axios = require('axios');
+const crypto = require('crypto');
+
+// -----------------------------------------------------------------------------
+// Text & Formatting Utilities
+// -----------------------------------------------------------------------------
+function normalizeText(value = '') {
+  return String(value ?? '').normalize('NFKC').toLowerCase()
+    .replace(/[\u200b-\u200d\u2060\ufeff]/g, '')
+    .replace(/[^\p{L}\p{M}\p{N}\s৳$.-]/gu, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/ডিলিভারি/g, 'ডেলিভারি');
+}
+
+const STOPWORDS = new Set([
+  'এর','এই','এটা','এটি','ওটা','ওই','সেই','কি','কী','কত','কতো','কেমন','কোন','কোনটা','কিভাবে','কীভাবে','হবে','হয়','হলে','আছে','নেই',
+  'আমি','আমার','আমাকে','আপনি','আপনার','আপনাদের','দেন','দিন','দাও','করে','করুন','করেন','করব','করবো','জন্য','থেকে','সাথে','সঙ্গে',
+  'আর','নাকি','যে','তো','টা','টি','গুলো','একটু','একটা','বলেন','বলুন','জানতে','চাই','ভাই','ভাইয়া','আপু','স্যার','প্লিজ','হ্যালো','হাই',
+  'the','is','are','an','of','to','for','and','in','on','it','this','that','what','how','much','can','you','me','my','do','does','please','hi','hello','ok'
+].map(normalizeText));
+
+function tokenize(value = '') {
+  return normalizeText(value).split(/\s+/).filter(word => word.length >= 2 && !STOPWORDS.has(word));
+}
+function bnToEnDigits(value = '') {
+  return String(value ?? '').replace(/[০-৯]/g, d => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+}
+function toBnDigitsSafe(n) {
+  return String(n).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[Number(d)]);
+}
+function simpleReply(text = '') {
+  return normalizeText(text).replace(/[.\-]+$/g, '').trim();
+}
+function limitToFiveLines(text, max = 5) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n').map(x => x.trim()).filter(Boolean);
+  return lines.slice(0, max).join('\n');
+}
+function trimToSentence(text) {
+  const idx = Math.max(text.lastIndexOf('।'), text.lastIndexOf('.'), text.lastIndexOf('?'), text.lastIndexOf('!'), text.lastIndexOf('\n'));
+  return idx > 20 ? text.slice(0, idx + 1).trim() : text;
+}
+function scoreRecord(query, record, fields) {
+  const q = normalizeText(query), tokens = tokenize(q);
+  if (!tokens.length) return 0;
+  let score = 0;
+  for (const field of fields) {
+    const raw = record?.[field];
+    const value = normalizeText(Array.isArray(raw) ? raw.join(' ') : raw || '');
+    if (!value) continue;
+    if (q.length >= 4 && value === q) score += 50;
+    else if (q.length >= 4 && value.includes(q)) score += 20;
+    const words = new Set(value.split(' '));
+    for (const token of tokens) {
+      if (value === token) score += 12;
+      else if (words.has(token)) score += 8;
+      else if (token.length >= 3 && value.includes(token)) score += 4;
+    }
+  }
+  return score;
+}
+function extractUrls(text = '') {
+  return [...String(text || '').matchAll(/https?:\/\/[^\s<>"']+/gi)].map(m => m[0].replace(/[),.!?;]+$/g, ''));
+}
+function isFacebookLink(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && (u.hostname === 'facebook.com' || u.hostname.endsWith('.facebook.com') || u.hostname === 'fb.watch');
+  } catch (_) { return false; }
+}
+function splitForMessenger(text, limit) {
+  const parts = []; let rest = String(text);
+  while (rest.length > limit) {
+    let cut = rest.lastIndexOf('\n', limit);
+    if (cut < limit * 0.5) cut = rest.lastIndexOf(' ', limit);
+    if (cut < limit * 0.5) cut = limit;
+    parts.push(rest.slice(0, cut).trim()); rest = rest.slice(cut).trim();
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
+function stripMessengerMarkdown(text = '') {
+  return String(text || '')
+    .replace(/\*\*([^*\n]+?)\*\*/g, '$1')
+    .replace(/(^|\s)__([^_\n]+?)__(?=\s|$|[.,!?।])/g, '$1$2')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\*\*/g, '');
+}
+function normalizeMessengerLinks(text = '') {
+  return stripMessengerMarkdown(String(text || ''))
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi, (match, label, url) => {
+      const cleanLabel = String(label || '').trim(), cleanUrl = String(url || '').trim();
+      if (!cleanLabel || cleanLabel === cleanUrl) return cleanUrl;
+      return `${cleanLabel}: ${cleanUrl}`;
+    })
+    .replace(/^\s*[-*]\s+(https?:\/\/\S+)\s*$/gim, '$1')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+function extractStructuredObject(raw) {
+  const source = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  try { const direct = JSON.parse(source); if (direct && typeof direct === 'object') return direct; } catch (_) {}
+  const start = source.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0, inString = false, escaped = false;
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i];
+    if (inString) { if (escaped) escaped = false; else if (ch === '\\') escaped = true; else if (ch === '"') inString = false; continue; }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) {
+      try { const value = JSON.parse(source.slice(start, i + 1)); return value && typeof value === 'object' ? value : null; } catch (_) { return null; }
+    }
+  }
+  return null;
+}
+function salvageStructuredFields(raw) {
+  const s = String(raw || '');
+  const grab = key => {
+    const m = s.match(new RegExp('"' + key + '"\\s*:\\s*("(?:[^"\\\\]|\\\\.)*"|null|[0-9.]+)', 'i'));
+    if (!m) return undefined;
+    try { return JSON.parse(m[1]); } catch (_) { return undefined; }
+  };
+  const reply = grab('reply'), productId = grab('productId'), imageDescription = grab('imageDescription'), confidence = grab('confidence');
+  if (reply === undefined && productId === undefined) return null;
+  return { reply, productId, imageDescription, confidence };
+}
+
+// -----------------------------------------------------------------------------
+// Product Categories
+// -----------------------------------------------------------------------------
+const PRODUCT_CATEGORY_RULES = [
+  { key: 'angelwings', label: 'Angel Wings', pattern: /(?:angel\s*(?:s\s*)?wings?|angle\s*wings?|এঞ্জেল\s*উইংস?|এঙ্গেল\s*উইংস?|অ্যাঞ্জেল\s*উইংস?|এঞ্জেলউইং)/i },
+  { key: 'foglight', label: 'Fog Light', pattern: /(?:fog\s*(?:lights?|lamps?)|foglights?|foglamps?|ফগ\s*(?:লাইট|ল্যাম্প)|ফগলাইট)/i },
+  { key: 'headlight', label: 'Headlight', pattern: /(?:head\s*(?:lights?|lamps?)|headlights?|headlamps?|হেড\s*(?:লাইট|ল্যাম্প)|হেডলাইট)/i }
+];
+function detectCategoryKeys(text = '') {
+  const t = normalizeText(text);
+  return PRODUCT_CATEGORY_RULES.filter(rule => rule.pattern.test(t)).map(rule => rule.key);
+}
+function getCategoryLabel(key) { return PRODUCT_CATEGORY_RULES.find(r => r.key === key)?.label || key; }
+function getExplicitProductCategoryIntent(text = '') { return detectCategoryKeys(text)[0] || null; }
+function getProductCategoryKey(product) {
+  if (!product) return null;
+  const text = [
+    product.name, product.category, product.brand, product.model,
+    ...(Array.isArray(product.aliases) ? product.aliases : []),
+    ...(Array.isArray(product.tags) ? product.tags : []),
+    ...(Array.isArray(product.keywords) ? product.keywords : [])
+  ].filter(Boolean).join(' ');
+  return detectCategoryKeys(text)[0] || null;
+}
+
+// -----------------------------------------------------------------------------
+// Orders, Billing, Phone & Address Parsing
+// -----------------------------------------------------------------------------
+const MAX_ORDER_QTY = 50;
+const BANGLISH_ORDER_RE = /\border\s*(?:korte|korbo|kori|dibo|dite|nibo|nite|chai|cai|cacchi|chacchi|chacci|chaichi|korchi|dilam)\b|\b(?:nibo|nebo|kinbo|kinte\s*chai|kinte\s*cai|nite\s*chai|nite\s*cai|nite\s*cacchi|kinte\s*cacchi)\b|অর্ডার\s*(?:করতে\s*)?(?:চাচ্ছি|চাইছি)|(?:নিতে|কিনতে)\s*(?:চাচ্ছি|চাইছি)|অর্ডার\s*(?:দিব|দিবো|দেব|দিচ্ছি)/i;
+const HOWTO_WORDS_RE = /(?:কিভাবে|কীভাবে|কিভাবেই|কোথায়|কোথা\s*থেকে|kivabe|kibhabe|ki\s*vabe|kemne|kemon\s*kore|how\s+(?:to|can|do|should)|where\s+(?:can|to|do))/i;
+const ORDER_WORDS_RE = /(?:অর্ডার|order|ordar|কিনতে|কিনব|কিনবো|কিনি|কেনা|kinbo|kinte|নিতে|নিব|নিবো|buy|purchase)/i;
+
+function isExplicitOrderIntent(text = '') {
+  const t = normalizeText(text);
+  if (/\b(?:korbo|nibo|nebo|kinbo|dibo)\s*na\b|\bna\s*(?:korbo|nibo|nebo)\b/i.test(t)) return false;
+  if (/(?:করব|করবো|কিনব|কিনবো|নেব|নিব|নিতে)\s*না|অর্ডার\s*(?:করব|করবো)?\s*না|not\s+(?:buy|order)|don't\s+(?:buy|order)|do not\s+(?:buy|order)/i.test(t)) return false;
+  if (/কিভাবে|কীভাবে|কোথায়|কোথা\s*থেকে|how\s+(?:to|can|do)|where\s+(?:can|to|do)/i.test(t) && !/(?:করতে\s*চাই|করে\s*দিন|কনফার্ম|পাঠিয়ে\s*দিন)/i.test(t)) return false;
+  return BANGLISH_ORDER_RE.test(t) || /\b(i want to order|place my order|order this|i will buy|i want to buy|confirm my order|i want this|send it to me)\b|অর্ডার\s*করতে\s*চাই|অর্ডার\s*করব|অর্ডার\s*করবো|অর্ডার\s*দিন|পাঠিয়ে\s*দিন|অর্ডার\s*করে\s*দিন|অর্ডার\s*দিতে\s*চাই|অর্ডার\s*কনফার্ম|কিনতে\s*চাই|কিনব|কিনবো|নিতে\s*চাই|নিব|নেব|কিনে\s*নেব|কিনে\s*নিব/i.test(t);
+}
+function isHowToOrderQuestion(text = '') {
+  const t = normalizeText(text);
+  return HOWTO_WORDS_RE.test(t) && ORDER_WORDS_RE.test(t);
+}
+function isYes(text = '') { return /^(?:জি\s*)?(?:হ্যাঁ|হ্যা|হা|জি|জ্বি|রাজি|সম্মতি|সম্মতি দিচ্ছি|ঠিক আছে|করুন|দেন|অবশ্যই|yes|yeah|yep|y|ok|okay|sure|i agree|agree)(?:\s*(?:জি|ভাই|করুন|দেন|please))?$/i.test(simpleReply(text)); }
+function isNo(text = '') { return /^(?:না|nah|nope|no|n|থাক|রাজি নই|সম্মতি নেই|করবেন না|করব না|করবো না|নিবো না|নেব না|কিনব না|কিনবো না|অর্ডার করব না|অর্ডার করবো না|লাগবে না|দরকার নেই|no thanks|not now|don't|do not)(?:\s|$)/i.test(simpleReply(text)); }
+
+const PHONE_RE = /(?<!\d)(?:\+?88[\s-]?(?:0[\s-]?)?|0)1[3-9](?:[\s-]?\d){8}(?!\d)/;
+function extractPhone(text = '') {
+  const m = bnToEnDigits(String(text || '').normalize('NFKC')).match(PHONE_RE);
+  if (!m) return null;
+  const digits = m[0].replace(/\D/g, '');
+  const local = digits.startsWith('88') ? digits.slice(2) : digits;
+  return /^01[3-9]\d{8}$/.test(local) ? local : null;
+}
+function stripPhones(text = '') {
+  const original = String(text || '').normalize('NFKC'), converted = bnToEnDigits(original);
+  const globalRe = new RegExp(PHONE_RE.source, 'g');
+  let out = '', last = 0;
+  for (const m of converted.matchAll(globalRe)) { out += original.slice(last, m.index) + ' '; last = m.index + m[0].length; }
+  return (out + original.slice(last)).replace(/\s+/g, ' ').trim();
+}
+function looksLikeQuestion(text = '') {
+  const t = normalizeText(text);
+  if (/[?？]/.test(String(text))) return true;
+  if (/(?:^|\s)(?:কি|কী|কত|কেমন|কীভাবে|কিভাবে|কোথায়|কখন|কেন|কোন|কোনটা)(?:\s|$)/.test(t)) return true;
+  return /মোট\s*বিল|বিল\s*কত|ডেলিভারি\s*চার্জ|দাম\s*কত|কত\s*টাকা|কত\s*হবে|\bprice\b|\bbill\b|delivery\s*charge|how\s*much|total\s*cost|পাওয়া\s*যাবে|হবে\s*কি|যাবে\s*কি|আছে\s*কি/i.test(t);
+}
+const BD_PLACES_BN = ['ঢাকা','গাজীপুর','নারায়ণগঞ্জ','নরসিংদী','মানিকগঞ্জ','মুন্সিগঞ্জ','মুন্সীগঞ্জ','কিশোরগঞ্জ','টাঙ্গাইল','ফরিদপুর','গোপালগঞ্জ','মাদারীপুর','শরীয়তপুর','রাজবাড়ী','চট্টগ্রাম','কক্সবাজার','কুমিল্লা','ব্রাহ্মণবাড়িয়া','চাঁদপুর','ফেনী','নোয়াখালী','লক্ষ্মীপুর','খাগড়াছড়ি','রাঙ্গামাটি','রাঙামাটি','বান্দরবান','রাজশাহী','নাটোর','নওগাঁ','চাঁপাইনবাবগঞ্জ','পাবনা','সিরাজগঞ্জ','বগুড়া','জয়পুরহাট','খুলনা','বাগেরহাট','সাতক্ষীরা','যশোর','ঝিনাইদহ','মাগুরা','নড়াইল','কুষ্টিয়া','চুয়াডাঙ্গা','মেহেরপুর','বরিশাল','ভোলা','পটুয়াখালী','পিরোজপুর','ঝালকাঠি','বরগুনা','সিলেট','মৌলভীবাজার','হবিগঞ্জ','সুনামগঞ্জ','রংপুর','দিনাজপুর','গাইবান্ধা','কুড়িগ্রাম','লালমনিরহাট','নীলফামারী','ঠাকুরগাঁও','পঞ্চগড়','ময়মনসিংহ','জামালপুর','নেত্রকোণা','শেরপুর'];
+const BD_PLACES_EN = ['dhaka','gazipur','narayanganj','narsingdi','tangail','chattogram','chittagong','sylhet','rajshahi','khulna','barisal','barishal','rangpur','mymensingh','comilla','cumilla','bogra','bogura','jessore','jashore','cox\'s bazar'];
+const BD_PLACE_RE = new RegExp(`${BD_PLACES_BN.join('|')}|\\b(?:${BD_PLACES_EN.join('|')})\\b`, 'i');
+const ADDRESS_LANDMARK_RE = /(উপজেলা|থানা|গ্রাম|রোড|\broad\b|বাসা|বাড়ি|বাড়ী|ওয়ার্ড|\bward\b|লেন|\blane\b|মহল্লা|বাজার|হাউজ|\bhouse\b|ব্লক|\bblock\b|সেক্টর|\bsector\b|পোস্ট\s*অফিস|ইউনিয়ন|\bunion\b|ডাকঘর|মোড়|পাড়া|সড়ক|এভিনিউ|\bavenue\b|ফ্ল্যাট|\bflat\b|এলাকা)/i;
+
+function cleanAddress(value) {
+  return String(value || '').trim()
+    .replace(/[\s,،:;-]*(?:মোবাইল(?:\s*(?:নম্বর|নাম্বার|নং))?|ফোন(?:\s*(?:নম্বর|নাম্বার|নং))?|নম্বর|নাম্বার|mobile(?:\s*(?:number|no\.?))?|phone(?:\s*(?:number|no\.?))?|number|cell)[\s:：-]*$/i, '')
+    .replace(/[।.!?,]+$/, '').trim().slice(0, 220);
+}
+function extractAddress(text = '') {
+  const original = String(text || '').normalize('NFKC').trim();
+  if (!original) return null;
+  const hadPhone = Boolean(extractPhone(original));
+  const t = stripPhones(original);
+  if (t.length < 5) return null;
+  const strong = t.match(/(?:ঠিকানা|address)\s*[:：-]?\s*(.{5,220})/i);
+  if (strong) return cleanAddress(strong[1]);
+  if (looksLikeQuestion(t)) return null;
+  const weak = t.match(/(?:বাসা|বাড়ি|বাড়ী|গ্রাম|রোড|থানা|উপজেলা|জেলা|এলাকা|এলাকার নাম)\s*[:：-]\s*(.{5,220})/i);
+  if (weak) return cleanAddress(weak[1]);
+  const parts = t.split(/[,،\n]/).map(x => x.trim()).filter(Boolean);
+  const hasPlace = BD_PLACE_RE.test(t), hasLandmark = ADDRESS_LANDMARK_RE.test(t);
+  if (t.length >= 10 && hasPlace && (hasLandmark || parts.length >= 2 || hadPhone)) return cleanAddress(t);
+  if (t.length >= 12 && hasLandmark && (parts.length >= 2 || /[0-9০-৯]/.test(t))) return cleanAddress(t);
+  return null;
+}
+function isBillingQuestion(text = '') {
+  const t = normalizeText(bnToEnDigits(text));
+  return /মোট|সর্বমোট|বিল(?:িং)?(?:\s|$)|invoice|\bbill\b|\btotal\b|grand total|সব মিলিয়ে|quantity|পরিমাণ|কত\s*পড়বে|টি\s*কিনলে|(?:\d+|এক|দুই|তিন|চার|পাঁচ)\s*(?:পিস|টা|টি|pcs|pieces)\s*(?:নিলে|কিনলে|লাগলে)|মিলাই|মিলিয়ে|মিলায়ে|(?:ডেলিভারি|কুরিয়ার)\s*(?:চার্জ|খরচ)?\s*(?:সহ|সাথে|যোগ|ধরে)|(?:সহ|সাথে)\s*(?:ডেলিভারি|কুরিয়ার)|delivery\s*(?:charge\s*)?(?:soho|shoho|include|included|including|with)/i.test(t);
+}
+function extractQuantity(text = '') {
+  const t = bnToEnDigits(String(text || '').normalize('NFKC'));
+  const unit = '(?:পিস|পিছ|টি|টা|খানা|জোড়া|জোড়|সেট|pcs?|pieces?|pairs?|sets?)(?![\\p{L}\\p{M}])';
+  const patterns = [
+    new RegExp('(?:পরিমাণ|quantity|qty)\\s*[:=]?\\s*(\\d{1,3})(?!\\d)'.normalize('NFKC'), 'iu'),
+    new RegExp(('(?<![\\d.,])(\\d{1,3})\\s*' + unit).normalize('NFKC'), 'iu')
+  ];
+  for (const re of patterns) {
+    const m = t.match(re);
+    if (m) { const n = Number(m[1]); if (Number.isInteger(n) && n >= 1 && n <= 999) return n; }
+  }
+  return null;
+}
+function getDeliveryFee(addressOrText = '') {
+  const t = normalizeText(addressOrText);
+  if (!t) return null;
+  if (/গাজীপুর|gazipur/.test(t)) return 50;
+  return 100;
+}
+function shortProductName(p) {
+  const n = String(p?.name || '').replace(/[\u200b-\u200d\u2060\ufeff]/g, '').trim();
+  const first = n.split(/[,(\/]/)[0].trim();
+  return first.length >= 3 ? first : n;
+}
+function buildSmartBillReply(product, quantity, deliveryFee, opts = {}) {
+  const unit = Number(product?.price), name = shortProductName(product);
+  if (!product || !Number.isFinite(unit) || unit < 0 || String(product.price ?? '').trim() === '') return `দুঃখিত, ${name || 'এই পণ্য'}-এর নির্ভরযোগ্য মূল্য ক্যাটালগে নেই, তাই সঠিক বিল হিসাব করা যাচ্ছে না।`;
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_QTY) return `কতটি নিতে চান, সংখ্যাটি নিশ্চিত করে জানাবেন? (১ থেকে ${MAX_ORDER_QTY}-এর মধ্যে)`;
+  const subtotal = unit * quantity;
+  const lines = ['স্মার্ট বিল', `পণ্য: ${name}`, quantity === 1 ? `মূল্য: ${unit} টাকা` : `মূল্য: ${unit} টাকা × ${quantity} = ${subtotal} টাকা`];
+  if (deliveryFee === null) {
+    const inside = getDeliveryFee('গাজীপুর'), outside = getDeliveryFee('ঢাকা');
+    lines.push(`ডেলিভারি: গাজীপুরের ভেতরে ${inside} টাকা, বাইরে ${outside} টাকা`);
+    lines.push(`সর্বমোট: ${subtotal + inside} টাকা (গাজীপুরের ভেতরে) / ${subtotal + outside} টাকা (বাইরে)`);
+  } else {
+    lines.push(`ডেলিভারি: ${deliveryFee === 0 ? 'ফ্রি' : deliveryFee + ' টাকা'}`);
+    lines.push(`সর্বমোট: ${subtotal + deliveryFee} টাকা`);
+  }
+  if (opts.assumedQuantity) lines.push(`(পরিমাণ ${quantity}টি ধরা হয়েছে; বেশি নিলে জানান)`);
+  return lines.join('\n');
+}
+
+// -----------------------------------------------------------------------------
+// Vehicle Fitment Database & Matching
+// -----------------------------------------------------------------------------
+const VEHICLE_FITMENT_DATA = String.raw`BAJAJ~Pulsar 150 (Single Disc / Twin-Dual Disc / Neon / SD / 2021 / 2023)~Pulsar 150;Bajaj Pulsar 150;Pulsar 150 SD;Pulsar 150 Neon;Pulsar 150 Single Disc;Pulsar 150 Twin Disc;Pulsar 150 Dual Disc;Pulsar 150 2021;Pulsar 150 2023;পালসার 150~2001-2026~149 CC~H4 / HS1~Direct Plug-and-Play (DC Conversion Required)~আপনার Pulsar 150-টি কি V1 (পুরোনো), Single Disc, Twin (Dual) Disc নাকি ২০২১/২০২৩ মডেল? সঠিক ভার্সনটা জানালে আরও নিশ্চিত হয়ে বলতে পারব~\b(?:v1|single|twin|dual|neon|sd|2021|2023)\b
+BAJAJ~Pulsar 125 / Pulsar NS125~Pulsar 125;Pulsar NS125;NS 125;পালসার 125~2019-2026~124.4 CC~H4 / HS1~Direct Plug-and-Play
+BAJAJ~Pulsar 135 LS~Pulsar 135;Pulsar 135 LS;পালসার 135~2010-2018~135 CC~H4~Direct Plug-and-Play
+BAJAJ~Pulsar 180 / 180 Neon / 220 / 220F (All Models / 2021 / 2023)~Pulsar 180;Bajaj Pulsar 180;Pulsar 180 Neon;Pulsar 220;Bajaj Pulsar 220;Pulsar 220F;220F Halogen;Pulsar 180 2021;Pulsar 180 2023;Pulsar 220 2021;Pulsar 220 2023;Pulsar 220F 2021;Pulsar 220F 2023;পালসার 180;পালসার 220~2002-2023~178.6-220 CC~H4~Direct Plug-and-Play~আপনার Pulsar-টি কত সালের মডেল — ২০২১, ২০২৩ নাকি অন্য কোনো সাল? সালটা জানালে ফিটমেন্ট আরও নিশ্চিত করে বলতে পারব~\b(?:19|20)\d\d\b
+BAJAJ~Discover 100 / 100M / 100T~Discover 100;Discover 100M;Discover 100T;ডিসকভার 100;ডিসকভার 100m;ডিসকভার 100t~2009-2020~94.3-102 CC~HS1 / H4~Direct Fit (DC Conversion Required)
+BAJAJ~Discover 110~Discover 110;ডিসকভার 110~2018-2022~115.5 CC~HS1 / H4~Direct Plug-and-Play
+BAJAJ~Discover 125 / 125 ST / Disc~Discover 125;Discover 125 ST;Discover 125 Disc;ডিসকভার 125~2004-2026~124.5 CC~HS1 / H4~Direct Plug-and-Play
+BAJAJ~Discover 135 Disc~Discover 135;Discover 135 Disc;ডিসকভার 135~2007-2012~134.2 CC~H4~Direct Plug-and-Play
+BAJAJ~Discover 150 / 150F / 150S~Discover 150;Discover 150F;Discover 150S;ডিসকভার 150~2010-2016~144.8 CC~H4~Direct Plug-and-Play
+BAJAJ~Platina 100 / ES / Comfortec~Platina 100;Platina ES;Platina Comfortec;প্লাটিনা 100~2006-2026~99.3 CC~HS1 / H4~Direct Fit (DC Conversion Required)
+BAJAJ~Platina 110 H-Gear / ES~Platina 110;Platina 110 H-Gear;Platina 110 ES;প্লাটিনা 110~2019-2026~115.4 CC~HS1 / H4~Direct Plug-and-Play
+BAJAJ~CT 100 / CT 100 ES / CT 110~CT 100;CT 100 ES;CT 110;বাজাজ CT 100~2003-2026~99.3-115 CC~HS1 / H4~Direct Fit (DC Conversion Required)
+BAJAJ~Avenger 150 / 160 Street~Avenger 150;Avenger 160;Avenger 160 Street;অ্যাভেঞ্জার 150~2016-2026~150-160 CC~H4~Direct Plug-and-Play
+BAJAJ~V15 / V12~Bajaj V15;Bajaj V12;V15;V12~2016-2020~124.5-149.5 CC~H4~Direct Plug-and-Play
+YAMAHA~FZ V1 / FZ-S V1~Yamaha FZ V1;FZ V1;FZ-S V1;FZS V1;ইয়ামাহা FZ V1~2008-2015~153 CC~H4~Direct Plug-and-Play
+YAMAHA~FZ V2 / FZ-S V2 / FZS V2 / FZER V2~Yamaha FZ V2;Yamaha FZS V2;Yamaha FZ-S V2;FZ V2;FZ-S V2;FZS V2;FZS Version 2;FZ-S Version 2;FZER V2;FZ ER V2;ইয়ামাহা FZ V2;ইয়ামাহা FZS V2~2014-2021~149 CC~H4~Direct Plug-and-Play
+YAMAHA~FAZER V1 / FAZER V2~Yamaha Fazer V1;Fazer V1;Fazer V2;FAZER V1;FAZER V2;ফেজার V1;ফেজার V2~2009-2020~149-153 CC~H4 (Dual)~Direct Plug-and-Play
+YAMAHA~SZ-R 153 / SZ-RR V2~Yamaha SZ-R 153;SZ-R 153;SZ-RR V2;SZRR V2~2011-2021~149-153 CC~H4~Direct Plug-and-Play
+YAMAHA~Saluto 125 / Disc~Yamaha Saluto 125;Saluto 125;Saluto;Saluto Disc~2016-2022~125 CC~H4 / HS1~Direct Plug-and-Play
+YAMAHA~YBR 125 / Custom / YBX~Yamaha YBR 125;YBR 125;YBR Custom;YBX;Yamaha YBX~2011-2017~124 CC~H4~Direct Plug-and-Play
+YAMAHA~Crux 106~Yamaha Crux 106;Crux 106;ক্রুক্স 106~2003-2014~106 CC~H4 / HS1~Direct Fit (DC Conversion Required)
+YAMAHA~RayZR 113 / Alpha (Halogen Trim)~Yamaha RayZR 113;RayZR 113;RayZR;Ray ZR 113;Yamaha Alpha;Alpha Halogen~2016-2020~113 CC~HS1 / H4~Direct Plug-and-Play
+TVS~Apache RTR 150 / Hyper Edge~TVS Apache RTR 150;Apache RTR 150;Apache Hyper Edge;Hyper Edge~2007-2012~149.7 CC~HS1 / H4~Direct Plug-and-Play
+TVS~Apache RTR 160 2V (Single / Twin Disc)~TVS Apache RTR 160 2V;Apache RTR 160 2V;Apache 160 2V;Apache RTR 160 Single Disc;Apache RTR 160 Twin Disc~2008-2026~159.7 CC~H4 / HS1~Direct Plug-and-Play
+TVS~Apache RTR 180 2V~TVS Apache RTR 180;Apache RTR 180 2V;Apache 180 2V~2011-2019~177.4 CC~H4~Direct Plug-and-Play
+TVS~Apache RTR 160 4V (Carb Halogen Trim)~Apache RTR 160 4V;TVS Apache 160 4V Carb;Apache 160 4V Halogen~2018-2020~159.7 CC~H4~Direct Fit
+TVS~Metro 100 / KLS / ELS~TVS Metro 100;Metro 100;Metro KLS;Metro ELS;TVS Metro~2009-2026~99.7 CC~HS1 / H4~Direct Fit (DC Conversion Required)
+TVS~Metro Plus 110 / RE~TVS Metro Plus 110;Metro Plus 110;TVS Metro Plus;Metro Plus;TVS Metro+ 110;Metro+ 110;Metro RE;মেট্রো প্লাস 110;টিভিএস মেট্রো প্লাস~2014-2026~109.7 CC~H4 / HS1~Direct Plug-and-Play
+TVS~Stryker 125~TVS Stryker 125;Stryker 125~2016-2022~124.53 CC~H4~Direct Plug-and-Play
+TVS~Radeon 110~TVS Radeon 110;Radeon 110~2019-2026~109.7 CC~H4~Direct Plug-and-Play
+TVS~Star City / Star City Plus~TVS Star City;Star City Plus;TVS Star City Plus~2005-2020~99.7-109.7 CC~HS1 / H4~Direct Fit (DC Conversion Required)
+TVS~Victor 110~TVS Victor 110;Victor 110~2016-2020~109.7 CC~H4 / HS1~Direct Plug-and-Play
+TVS~XL 100 / Heavy Duty / i-Touch~TVS XL 100;XL 100 Heavy Duty;XL 100 i-Touch;XL100~2017-2026~99.7 CC~HS1 / H4~Direct Fit (DC Conversion Required)
+TVS~Jupiter 110 / Wego 110~TVS Jupiter 110;Jupiter 110;Jupiter;TVS Wego 110;Wego 110;Wego;TVS Wego~2013-2022~109.7 CC~HS1 / H4~Direct Plug-and-Play
+HONDA~CB Shine 125 / Shine SP~Honda CB Shine 125;CB Shine 125;Shine 125;Shine;Honda Shine SP;Shine SP;হোন্ডা শাইন 125~2012-2026~124.73 CC~H4~Direct Plug-and-Play
+HONDA~CB Unicorn 150 / Unicorn 160~Honda CB Unicorn 150;CB Unicorn 150;Honda Unicorn 160;Unicorn 160;ইউনিকর্ন 150~2010-2021~149.2-162.7 CC~H4~Direct Plug-and-Play
+HONDA~CB Trigger 150~Honda CB Trigger 150;CB Trigger 150;Honda Trigger 150~2013-2018~149.1 CC~H4~Direct Plug-and-Play
+HONDA~CB Hornet 160R (Halogen Version)~Honda CB Hornet 160R;CB Hornet 160R;Hornet 160R Halogen~2016-2019~162.7 CC~H4~Direct Plug-and-Play
+HONDA~Livo 110 / Disc~Honda Livo 110;Livo 110;Honda Livo Disc;Livo Disc~2015-2026~109.19 CC~H4~Direct Plug-and-Play
+HONDA~Dream Neo 110 / Dream 110 / CD 110~Honda Dream Neo 110;Dream Neo 110;Honda Dream 110;Dream 110;Honda CD 110;CD 110~2014-2026~109.19 CC~H4~Direct Plug-and-Play
+HONDA~Dio 110 / Activa (Halogen Trim)~Honda Dio 110;Dio 110;Dio;Honda Activa;Activa;Activa Halogen;Honda Activa Halogen~2015-2020~109.2 CC~HS1 / H4~Direct Plug-and-Play
+SUZUKI~Gixxer 155 / Gixxer SF (Halogen Carb)~Suzuki Gixxer 155;Gixxer 155;Gixxer SF Halogen;Gixxer SF Carb;Gixxer SF~2015-2019~154.9 CC~H4~Direct Plug-and-Play
+SUZUKI~GSX 125~Suzuki GSX 125;GSX125~2020-2026~125 CC~H4~Direct Plug-and-Play
+SUZUKI~GS150R~Suzuki GS150R;GS 150 R~2010-2016~149.5 CC~H4~Direct Plug-and-Play
+SUZUKI~Hayate 110 / Hayate EP~Suzuki Hayate 110;Hayate 110;Hayate EP~2015-2022~113 CC~H4~Direct Plug-and-Play
+SUZUKI~Slingshot 125~Suzuki Slingshot 125;Slingshot 125~2011-2015~124 CC~H4~Direct Plug-and-Play
+SUZUKI~Access 125 / Let’s 110~Suzuki Access 125;Access 125;Suzuki Lets 110;Suzuki Let’s 110;Lets 110;Let’s 110~2014-2020~112.8-124 CC~HS1 / H4~Direct Plug-and-Play
+HERO~Hero Hunk (150 / Matt Edition / DD)~Hero Hunk;Hunk;Hero Hunk 150;Hunk 150;Hunk Matt Edition;Hunk Matt;Hunk DD;হিরো হাঙ্ক;হিরো হান্ক;হাঙ্ক~2008-2022~149.2 CC~H4~Direct Plug-and-Play~আপনার Hunk-টি কি ২০১০ সালের Hero Honda Hunk, নাকি পরের মডেল (Hero Hunk 150 / Matt Edition / DD)?~\b(?:honda|2010|150|matt|dd)\b
+HERO~Glamour 125 / BS4 / i3S~Hero Glamour 125;Glamour 125;Glamour BS4;Glamour i3S~2006-2026~124.7 CC~H4 / HS1~Direct Plug-and-Play
+HERO~Passion Pro / Passion XPro / XTec~Hero Passion Pro;Passion Pro;Passion XPro;Passion XTec;Passion Xtec~2010-2026~97.2-109.1 CC~H4 / HS1~Direct Plug-and-Play
+HERO~Hero Splendor (Plus / Pro / xTec)~Hero Splendor;Splendor;Hero Splendor Plus;Splendor Plus;Hero Splendor Pro;Splendor Pro;Hero Splendor xTec;Splendor xTec;Splendor Plus xTec;Hero Splendor Plus xTec;হিরো স্প্লেন্ডার;স্প্লেন্ডার~2004-2026~97.2-109.1 CC~HS1 / H4~Direct Fit (DC Conversion Required)~আপনার Splendor-টি কোনটি — Plus, Pro, xTec নাকি iSmart 110 (i3S)? আর কত সালের মডেল?~\b(?:plus|pro|xtec|ismart|i3s)\b
+HERO~HF Deluxe / Dawn~Hero HF Deluxe;HF Deluxe;Hero Dawn;Hero HF Dawn~2012-2026~97.2 CC~HS1 / H4~Direct Fit (DC Conversion Required)
+HERO~Xtreme 150 / Xtreme Sports~Hero Xtreme 150;Xtreme 150;Hero Xtreme Sports;Xtreme Sports~2011-2019~149.2 CC~H4~Direct Plug-and-Play
+HERO~Achiever 150~Hero Achiever 150;Achiever 150~2012-2019~149.1 CC~H4~Direct Plug-and-Play
+HERO~Ignitor 125~Hero Ignitor 125;Ignitor 125~2018-2023~124.7 CC~H4~Direct Plug-and-Play
+HERO~Pleasure 100 / Maestro Edge 110 (Halogen)~Hero Pleasure 100;Pleasure 100;Pleasure;Hero Maestro Edge 110;Maestro Edge 110;Maestro Edge 110 Halogen;Maestro Edge Halogen~2012-2020~102-110 CC~HS1 / H4~Direct Plug-and-Play
+RUNNER / OTHER~Turbo 125~Runner Turbo 125;Turbo 125;রানার টার্বো 125~2013-2026~124.8 CC~H4~Direct Plug-and-Play
+RUNNER / OTHER~Knight Rider 150~Runner Knight Rider 150;Knight Rider 150~2017-2023~150 CC~H4~Direct Plug-and-Play
+RUNNER / OTHER~Royal 110 / Cheeta 100~Runner Royal 110;Royal 110;Runner Cheeta 100;Cheeta 100;Runner Cheetah 100~2012-2026~100-110 CC~HS1 / H4~Direct Fit (DC Conversion Required)
+RUNNER / OTHER~Bullet 100 / V2~Runner Bullet 100;Bullet 100;Runner Bullet V2;Bullet V2~2013-2026~100 CC~HS1 / H4~Direct Fit (DC Conversion Required)
+RUNNER / OTHER~Skymate 110 / AD80S~Runner Skymate 110;Skymate 110;Runner AD80S;AD80S~2010-2026~85-110 CC~HS1 / H4~Direct Fit (DC Conversion Required)
+RUNNER / OTHER~Keeway RKS 125 / RKS 150 / CBS~Keeway RKS 125;RKS 125;Keeway RKS 150;RKS 150;Keeway RKS CBS;RKS CBS~2015-2023~124.8-148 CC~H4~Direct Plug-and-Play
+RUNNER / OTHER~Keeway Superlight 150 / K-Light 150/200~Keeway Superlight 150;Superlight 150;Keeway K-Light 150;K-Light 150;Keeway K-Light 200;K-Light 200~2016-2026~149.3-197 CC~H4~Direct Plug-and-Play
+RUNNER / OTHER~Keeway Magnet 100~Keeway Magnet 100;Magnet 100~2016-2022~99 CC~HS1 / H4~Direct Plug-and-Play
+RUNNER / OTHER~Lifan KPR 150 / KPR 165 (Halogen)~Lifan KPR 150;KPR 150;Lifan KPR 165;KPR 165 Halogen~2015-2026~149-165 CC~H4~Direct Plug-and-Play
+RUNNER / OTHER~Lifan Victor R 100 / KP Mini 150~Lifan Victor R 100;Victor R 100;Lifan KP Mini 150;KP Mini 150~2016-2024~100-150 CC~H4 / HS1~Direct Plug-and-Play
+RUNNER / OTHER~Speeder Countryman 165~Speeder Countryman 165;Countryman 165~2018-2026~163.7 CC~H4~Direct Plug-and-Play
+RUNNER / OTHER~Speeder FX 150~Speeder FX 150;FX 150~2017-2023~150 CC~H4~Direct Plug-and-Play
+TOYOTA~Corolla X / G (E120 Chassis)~Toyota Corolla X;Corolla X;Corolla;Corolla X E120;Toyota Corolla G;Corolla G;Corolla G E120;Corolla E120~2000-2006~1500 CC~H4 Dual Filament~Direct Plug-and-Play
+TOYOTA~Axio X-Grade (E140 & E160)~Toyota Axio X Grade;Axio X Grade;Axio E140;Axio E160;Axio;Toyota Axio~2006-2020~1500 CC~H4 Halogen~Direct Plug-and-Play
+TOYOTA~Probox / Succeed~Toyota Probox;Probox;Toyota Succeed;Succeed~2002-2026~1300-1500 CC~H4 Halogen~Direct Plug-and-Play
+TOYOTA~Premio / Allion (NZT240 Halogen Grade)~Toyota Premio;Premio;Premio NZT240;Toyota Allion;Allion;Allion NZT240~2001-2007~1500-1800 CC~H4 Halogen~Direct Mountable
+TOYOTA~Vitz / Yaris (XP10 / XP90 Halogen)~Toyota Vitz;Vitz;Vitz XP10;Vitz XP90;Toyota Yaris;Yaris;Yaris XP10;Yaris XP90~1999-2010~1000-1300 CC~H4 Halogen~Direct Plug-and-Play
+TOYOTA~TownAce / LiteAce Van~Toyota TownAce;TownAce;TownAce Van;Toyota LiteAce;LiteAce;LiteAce Van~2008-2026~1500 CC~H4 Halogen~Direct Fit
+TOYOTA~HiAce Van (H200 Halogen Trim)~Toyota HiAce;HiAce;Toyota HiAce H200;HiAce H200 Halogen;HiAce Van~2004-2019~2000-2700 CC~H4 Halogen~Direct Plug-and-Play
+SUZUKI~Alto (BD & Japanese HA25/HA36)~Suzuki Alto;Alto;Alto BD;Alto HA25;Alto HA36;Suzuki Alto HA25;Suzuki Alto HA36~2000-2026~660-1000 CC~H4 Halogen~Direct Plug-and-Play
+SUZUKI~Wagon R (FX Trim)~Suzuki Wagon R;Wagon R;Wagon R FX;Wagon R FX Trim~2010-2026~660-1000 CC~H4 Halogen~Direct Plug-and-Play
+SUZUKI~Swift (Halogen Trim)~Suzuki Swift;Swift;Swift Halogen~2005-2017~1200-1300 CC~H4 Halogen~Direct Plug-and-Play
+HYUNDAI~Grand i10 / i10~Hyundai Grand i10;Grand i10;Hyundai i10;i10~2008-2020~1000-1200 CC~H4 Halogen~Direct Fit
+HYUNDAI~Eon~Hyundai Eon;Eon~2012-2019~800-1000 CC~H4 Halogen~Direct Fit
+NISSAN~Sunny / Sun FB15~Nissan Sunny;Sunny FB15;Nissan Sun FB15;Sun FB15~1998-2004~1300-1500 CC~H4 Halogen~Direct Fit
+NISSAN~AD Van / NV150 AD~Nissan AD Van;AD Van;Nissan NV150 AD;NV150 AD~2006-2021~1200-1500 CC~H4 Halogen~Direct Plug-and-Play
+BAJAJ~Pulsar 150 V1 (Dual Disc / Single Disc)~Pulsar 150 V1;Bajaj Pulsar 150 V1;Pulsar V1;Pulsar 150 V1 Dual Disc;Pulsar 150 V1 Twin Disc;Pulsar 150 V1 Single Disc;Pulsar V1 Dual Disc;Pulsar V1 Single Disc;পালসার 150 V1;পালসার V1~~149 CC~H4 / HS1~Direct Plug-and-Play (DC Conversion Required)~~
+HERO~Hero Honda Hunk (2010 Model)~Hero Honda Hunk;Hero Honda Hunk 2010;Hero Honda Hunk 2010 Model;Honda Hunk;Hunk 2010;Hunk 2010 Model;হিরো হোন্ডা হাঙ্ক;হিরো হোন্ডা হান্ক~2010~149.2 CC~H4~Direct Plug-and-Play~~
+HERO~Hero Splendor iSmart 110 (i3S)~Hero Splendor iSmart 110;Splendor iSmart 110;Hero Splendor iSmart;Splendor iSmart;Hero iSmart 110;iSmart 110;Splendor i3S;Hero Splendor i3S;Splendor iSmart i3S;Splendor iSmart 110 i3S;হিরো স্প্লেন্ডার আইস্মার্ট;স্প্লেন্ডার আইস্মার্ট~2004-2026~97.2-109.1 CC~HS1 / H4~Direct Fit (DC Conversion Required)~~`.trim().split(/\r?\n/).map((line, index) => {
+  const [brand, model, aliases, years, cc, socket, fitment, ask, specific] = line.split('~');
+  let specificRe = null;
+  if (specific && specific.trim()) { try { specificRe = new RegExp(specific.trim(), 'i'); } catch (_) { specificRe = null; } }
+  return { id: index + 1, brand, model, aliases: String(aliases || '').split(';').filter(Boolean), years: String(years || '').trim(), cc: String(cc || '').trim(), socket: String(socket || '').trim(), fitment: String(fitment || '').trim(), ask: String(ask || '').trim(), specificRe };
+});
+
+function compactVehicleText(value = '') {
+  return normalizeText(bnToEnDigits(value)).replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+}
+function findVehicleCompatibility(text = '') {
+  const query = compactVehicleText(text);
+  if (!query) return null;
+  const hits = [];
+  for (const row of VEHICLE_FITMENT_DATA) {
+    const aliases = [...row.aliases, row.model, `${row.brand} ${row.model}`]
+      .map(compactVehicleText).filter(alias => alias.length >= 4);
+    const matched = aliases.filter(alias => query.includes(alias)).sort((a, b) => b.length - a.length)[0];
+    if (matched) hits.push({ row, score: matched.length, matched });
+  }
+  hits.sort((a, b) => b.score - a.score);
+  if (!hits.length) return null;
+  if (hits.length > 1 && hits[0].score === hits[1].score && hits[0].row.id !== hits[1].row.id) return null;
+  return hits[0].row;
+}
+function vehicleVariantSpecified(row, text) {
+  if (!row || !row.specificRe) return true;
+  return row.specificRe.test(normalizeText(bnToEnDigits(String(text || ''))));
+}
+const VEHICLE_FITMENT_HANDOFF_REPLY = 'আমাদের দেওয়া তালিকায় আপনার বাইক/গাড়ির নির্দিষ্ট মডেলটি নিশ্চিতভাবে মেলেনি। সঠিক ফিটমেন্ট নিশ্চিত করতে আমাদের প্রতিনিধি সাহায্য করবে।';
+function describeVehicle(row, year) {
+  const extra = year ? `${year} মডেল` : [row.years, row.cc].filter(Boolean).join(', ');
+  return `${row.brand} ${row.model}${extra ? ` (${extra})` : ''}`;
+}
+function buildVehicleFitmentReply(row, year) {
+  if (!row) return VEHICLE_FITMENT_HANDOFF_REPLY;
+  const name = describeVehicle(row, year);
+  const socket = row.socket ? `Socket: ${row.socket}` : '';
+  if (/DC Conversion Required/i.test(row.fitment)) {
+    const connection = /Direct Plug-and-Play/i.test(row.fitment) ? 'কনভার্সনের পরে Direct Plug-and-Play' : 'Direct Fit';
+    return `✅ আপনার ${name}-এর জন্য আমাদের তালিকা অনুযায়ী ${socket ? socket + '; ' : ''}${connection}।\n⚠️ শুধু একটি বিষয়: হেডলাইট লাগানোর আগে বাইকের AC supply-কে DC-তে convert করতে হবে।`;
+  }
+  if (/Direct Plug-and-Play/i.test(row.fitment)) return `✅ দারুণ! আপনার ${name}-এ আমাদের হেডলাইট সরাসরি ফিট হবে (${socket ? socket + ', ' : ''}fitment: Direct Plug-and-Play) 😊`;
+  return `আপনার ${name} সম্পর্কে আমাদের তালিকায় ${socket ? socket + ' এবং ' : ''}fitment: ${row.fitment} উল্লেখ আছে।`;
+}
+function isVehicleHeadlightFitmentInquiry(currentText = '', recentContext = '') {
+  const current = String(currentText || '').normalize('NFKC').trim();
+  const context = `${String(recentContext || '').normalize('NFKC')}\n${current}`;
+  const asksFitOrMatch = /(?:fit(?:s|ment)?|ফিট(?:িং)?|compatible|compatibility|will\s+it\s+fit|does\s+it\s+fit|match(?:es|ing)?|ম্যাচ|মিলবে|মিলে\s*কি|মিলবে\s*কি|হবে\s*কি|ফিট\s*হবে|লাগবে\s*কি|সাপোর্ট\s*করবে|support\s*(?:it|my)|কাজ\s*করবে\s*কি)/i.test(current);
+  const genericFitmentFollowup = /(?:এটা|এটি|ওটা|ওইটা|এইটা|সেটা|লাইটটা|হেডলাইটটা)\s*(?:(?:কি|কী)\s*)?(?:হবে|লাগবে|ফিট\s*হবে|মিলবে)|(?:ফিট\s*হবে|হবে\s*কি|লাগবে\s*কি|মিলবে\s*কি)/i.test(current)
+    && !/(?:দাম|মূল্য|price|কত\s*টাকা|খরচ|বিল|bill|delivery|ডেলিভারি|quantity|পরিমাণ)/i.test(current);
+  const mentionsPlugOrSocket = /(?:plug|প্লাগ|socket|সকেট|h\s*-?\s*4|hs\s*-?\s*1|3\s*-?\s*pin|৩\s*পিন|তিন\s*পিন)/i.test(current);
+  const asksPlugMatch = mentionsPlugOrSocket && /(?:মিলবে|মিলে|ম্যাচ|match|fit|ফিট|হবে|লাগবে|সাপোর্ট|support|compatible)/i.test(current);
+  const vehicleMentioned = /(?:বাইক|মোটরসাইকেল|bike|motorcycle|motorbike|গাড়ি|কার|\bcar\b|cng|সিএনজি|বাস|\bbus\b|ট্রাক|truck|ভ্যান|\bvan\b|পিকআপ|pickup|যানবাহন|vehicle|মডেল|\bmodel\b|discover|ডিসকভার|pulsar|পালসার|apache|অ্যাপাচি|yamaha|bajaj|\btvs\b|hero|honda|suzuki|gixxer|splendor|fz\s*\d*|r15|corolla|allion|premio|hiace|civic|alto|wagon\s*r|swift|nissan|toyota|mahindra|\btata\b|mitsubishi)/i.test(context);
+  const headlightContext = /(?:হেড\s*লাইট|হেডলাইট|head\s*light|headlight|headlamp|head\s*lamp|বাল্ব|bulb|projector|প্রজেক্টর|plug|প্লাগ|socket|সকেট|h\s*-?\s*4|hs\s*-?\s*1|3\s*-?\s*pin|৩\s*পিন|তিন\s*পিন)/i.test(context);
+  const knownModelInContext = Boolean(findVehicleCompatibility(current) || findVehicleCompatibility(context));
+  return (vehicleMentioned || knownModelInContext) && (headlightContext || knownModelInContext) && (asksFitOrMatch || asksPlugMatch || genericFitmentFollowup);
+}
+const VEHICLE_FAMILY_HINTS = [
+  { key: 'pulsar', word: 'Pulsar', re: /pulsar|পালসার/i, ask: 'আপনার Pulsar-টি কোনটি — 125, 135, 150 (V1 / Single Disc / Twin Disc), 180 নাকি 220? আর কত সালের মডেল?' },
+  { key: 'splendor', word: 'Splendor', re: /splendor|স্প্লেন্ডার/i, ask: 'আপনার Splendor-টি কোনটি — Plus, Pro, xTec নাকি iSmart 110 (i3S)? আর কত সালের মডেল?' },
+  { key: 'hunk', word: 'Hunk', re: /hunk|হাঙ্ক|হান্ক/i, ask: 'আপনার Hunk-টি কি ২০১০ সালের Hero Honda Hunk, নাকি পরের মডেল (Hero Hunk 150 / Matt Edition / DD)?' },
+  { key: 'fz', word: 'FZ', re: /\bfz(?:s|er)?\b|fazer|ফেজার/i, ask: 'আপনার Yamaha FZ-টি কোনটি — FZ V1, FZ-S V2 (FZS V2) নাকি Fazer?' },
+  { key: 'metro', word: 'Metro', re: /metro|মেট্রো/i, ask: 'আপনার TVS Metro-টি কোনটি — Metro 100 নাকি Metro Plus 110?' }
+];
+function findVehicleFamilyHint(text = '') {
+  const t = String(text || '').normalize('NFKC');
+  return VEHICLE_FAMILY_HINTS.find(h => h.re.test(t)) || null;
+}
+const MODEL_YEAR_RE = /(?<!\d)(19[89]\d|20[0-3]\d)(?!\d)/;
+function extractModelYear(text = '') {
+  const m = bnToEnDigits(String(text || '').normalize('NFKC')).match(MODEL_YEAR_RE);
+  return m ? Number(m[1]) : null;
+}
+function isYearOnlyMessage(text = '') {
+  const t = bnToEnDigits(normalizeText(text));
+  if (!MODEL_YEAR_RE.test(t)) return false;
+  return t.replace(MODEL_YEAR_RE, ' ').replace(/model|year|made|saal|sal|মডেল(?:ের|ে)?|সাল(?:ের|ে|র)?|বছর(?:ের)?|ইং|এর/gi, ' ').replace(/[\s.-]+/g, ' ').trim() === '';
+}
+function vehicleYearInRange(row, year) {
+  const m = String(row?.years || '').match(/(\d{4})\s*-\s*(\d{4})|(\d{4})/);
+  if (!m) return null;
+  const from = Number(m[1] || m[3]), to = Number(m[2] || m[3]);
+  return year >= from && year <= to;
+}
+function buildVehicleYearReply(row, year) {
+  if (vehicleYearInRange(row, year) === false) {
+    return `${VEHICLE_FITMENT_HANDOFF_REPLY}\nআমাদের তালিকায় ${row.brand} ${row.model}-এর জন্য ${row.years} সালের তথ্য আছে; আপনার ${year} সালের মডেলটি তার বাইরে।`;
+  }
+  return buildVehicleFitmentReply(row, year);
+}
+
+// -----------------------------------------------------------------------------
+// AI Prompt Facts & Sales Rules
+// -----------------------------------------------------------------------------
+const FACT_SKIP = new Set(['id','name','media','aliases','keywords','tags','description','shortDescription','features','stockStatus','price','inStock','sku']);
+function productFacts(p) {
+  const lines = [];
+  if (Array.isArray(p?.specifications) && p.specifications.length) {
+    lines.push('স্পেসিফিকেশন:');
+    for (const s of p.specifications.slice(0, 25)) {
+      const text = (s && typeof s === 'object') ? Object.entries(s).map(([k, v]) => `${k}: ${v}`).join(', ') : String(s ?? '').trim();
+      if (text) lines.push(`- ${text}`);
+    }
+  }
+  if (p?.shortDescription && p?.description && String(p.description).trim() !== String(p.shortDescription).trim()) {
+    lines.push(`বিস্তারিত বিবরণ: ${String(p.description).replace(/\s+/g, ' ').trim().slice(0, 600)}`);
+  }
+  for (const [k, v] of Object.entries(p || {})) {
+    if (FACT_SKIP.has(k) || k === 'specifications' || v === null || v === undefined || v === '' || typeof v === 'object') continue;
+    lines.push(`${k}: ${v}`);
+  }
+  return lines.slice(0, 45).join('\n') || 'অতিরিক্ত স্পেসিফিকেশন ক্যাটালগে নেই';
+}
+const SALES_AND_QUALITY_RULES = `
+৯) বিক্রয়ের আচরণ: প্রশ্নের উত্তর দেওয়ার পর গ্রাহক আগ্রহী মনে হলে একটি ছোট পরবর্তী ধাপ বলুন (যেমন ওয়েবসাইটে অর্ডার করতে পারা)। ক্যাটালগে নেই এমন পণ্য সাজেস্ট করবেন না। ভিডিও বা ছবি দেখতে চান কি না—এমন প্রশ্ন কখনো করবেন না।
+১৪) বর্তমান পণ্য: মেমোরিতে 'বর্তমান আলোচনার পণ্য' যেটি আছে, শুধু সেই পণ্যের তথ্য দেবেন।
+১০) আপত্তি মোকাবিলা: দাম বেশি মনে হলে দামের সাথে সুবিধা ও ওয়ারেন্টি উল্লেখ করুন; ক্যাটালগের বাইরে কোনো ছাড় বানাবেন না।
+১১) মেজাজ: গ্রাহক বিরক্ত বা রাগী হলে ছোট, শান্ত ও ক্ষমাপ্রার্থী ভাষায় উত্তর দিন।
+১২) নিশ্চয়তা: ক্যাটালগ বা FAQ-এ না থাকা তথ্য অনুমান করবেন না।
+১৩) উত্তরের গঠন: প্রথমে সরাসরি উত্তর, তারপর প্রয়োজনে একটি পরিষ্কার পরবর্তী পদক্ষেপ।
+১৫) একক-পণ্য নিয়ম: গ্রাহক যে পণ্য সম্পর্কে জিজ্ঞেস করছেন শুধু সেই পণ্যের দাম/তথ্য দেবেন।
+১৬) সাধারণ টেক্সট: Messenger-এ Markdown দেখায় না; ** বা # ব্যবহার করবেন না।`;
+
+// -----------------------------------------------------------------------------
+// Voice Transcription
+// -----------------------------------------------------------------------------
+function detectAudioFormat(buffer, contentType = '', url = '') {
+  const head = buffer.subarray(0, 12), ascii = head.toString('latin1');
+  if (ascii.slice(4, 8) === 'ftyp') return 'm4a';
+  if (ascii.startsWith('OggS')) return 'ogg';
+  if (ascii.startsWith('RIFF')) return 'wav';
+  if (ascii.startsWith('fLaC')) return 'flac';
+  if (ascii.startsWith('ID3')) return 'mp3';
+  if (head[0] === 0xFF && (head[1] & 0xE0) === 0xE0) return (head[1] & 0x06) === 0 ? 'aac' : 'mp3';
+  const mime = String(contentType).split(';')[0].trim().toLowerCase();
+  const byMime = { 'audio/mpeg':'mp3','audio/mp3':'mp3','audio/mp4':'m4a','audio/x-m4a':'m4a','audio/m4a':'m4a','video/mp4':'m4a','audio/aac':'aac','audio/x-aac':'aac','audio/ogg':'ogg','audio/opus':'ogg','audio/wav':'wav','audio/x-wav':'wav','audio/flac':'flac','audio/aiff':'aiff' };
+  if (byMime[mime]) return byMime[mime];
+  const ext = ((String(url).split('?')[0].match(/\.([a-z0-9]{2,4})$/i) || [])[1] || '').toLowerCase();
+  if (['mp3','wav','aac','ogg','flac','m4a','aiff'].includes(ext)) return ext;
+  return 'm4a';
+}
+function cleanTranscript(raw) {
+  const t = String(raw || '').normalize('NFKC').replace(/^["“”'`]+|["“”'`]+$/g, '').trim();
+  if (!t || t.length < 2 || /UNINTELLIGIBLE/i.test(t)) return null;
+  return t.slice(0, 900);
+}
+async function transcribeAudioOpenAI(buffer, filename, mime, openAiKey, maxAttachmentBytes) {
+  const boundary = '----impotech' + crypto.randomBytes(8).toString('hex');
+  const parts = [];
+  const field = (name, value) => parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`));
+  field('model', 'whisper-1');
+  field('language', 'bn');
+  field('response_format', 'text');
+  field('prompt', 'বাংলা ভয়েস মেসেজ। পণ্য: হেডলাইট, ফগ লাইট, অ্যাঞ্জেল উইংস, H4, HS1, DC, AC।');
+  parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: ${mime}\r\n\r\n`));
+  parts.push(buffer);
+  parts.push(Buffer.from(`\r\n--${boundary}--\r\n`));
+  const r = await axios.post('https://api.openai.com/v1/audio/transcriptions', Buffer.concat(parts), {
+    headers: { Authorization: `Bearer ${openAiKey}`, 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+    timeout: 45000, maxBodyLength: maxAttachmentBytes, responseType: 'text', transformResponse: x => x
+  });
+  return cleanTranscript(String(r.data || ''));
+}
+async function transcribeAudioOpenRouter(url, { callOpenRouter, voiceModel, transcriptionMaxTokens, maxAttachmentBytes }) {
+  const r = await axios.get(url, { responseType: 'arraybuffer', timeout: 20000, maxContentLength: maxAttachmentBytes });
+  const buffer = Buffer.from(r.data);
+  if (!buffer.length) throw new Error('Empty audio file');
+  const base64 = buffer.toString('base64');
+  const detected = detectAudioFormat(buffer, r.headers?.['content-type'], url);
+  const formats = [detected, ...['m4a', 'mp3', 'aac', 'wav'].filter(f => f !== detected)].slice(0, 3);
+  let lastError;
+  for (const format of formats) {
+    try {
+      const raw = await callOpenRouter([
+        { role: 'system', content: 'You are an accurate speech-to-text transcriber for customers in Bangladesh. The audio is usually Bangla (Bengali), sometimes English or mixed Banglish. Write exactly what the speaker says, in Bangla script (keep English product names and model numbers in English letters; write numbers and phone digits as digits). Output ONLY the transcript, with no explanation and no answer. If the audio is silent or impossible to understand, output exactly: UNINTELLIGIBLE' },
+        { role: 'user', content: [{ type: 'text', text: 'এই ভয়েস মেসেজটি হুবহু লিখে দিন।' }, { type: 'input_audio', input_audio: { data: base64, format } }] }
+      ], voiceModel, { maxTokens: transcriptionMaxTokens, temperature: 0, allowTruncated: true });
+      return cleanTranscript(raw);
+    } catch (e) {
+      lastError = e;
+      const status = e.response?.status;
+      if (status !== 400 && status !== 415 && status !== 422) break;
+    }
+  }
+  throw lastError || new Error('Voice transcription failed');
+}
+async function transcribeAudio(url, deps) {
+  if (deps.sttProvider === 'openai' && deps.openAiKey) {
+    try {
+      const r = await axios.get(url, { responseType: 'arraybuffer', timeout: 20000, maxContentLength: deps.maxAttachmentBytes });
+      const buffer = Buffer.from(r.data);
+      if (buffer.length) {
+        const format = detectAudioFormat(buffer, r.headers?.['content-type'], url);
+        const mimeMap = { m4a: 'audio/mp4', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', flac: 'audio/flac', aac: 'audio/aac', aiff: 'audio/aiff' };
+        const text = await transcribeAudioOpenAI(buffer, `voice.${format}`, mimeMap[format] || 'application/octet-stream', deps.openAiKey, deps.maxAttachmentBytes);
+        if (text) return text;
+      }
+    } catch (e) { console.error('[STT] OpenAI failed, using OpenRouter fallback:', e.response?.status || e.message); }
+  }
+  return transcribeAudioOpenRouter(url, deps);
+}
+
+// -----------------------------------------------------------------------------
+// Chat Control Parser
+// -----------------------------------------------------------------------------
+const CHAT_COMMAND_WORDS = {
+  off: ['human', 'stop', 'pause', 'off', 'hold', 'হিউম্যান', 'থামো', 'বন্ধ'],
+  oneoff: ['1off', '1-off', 'oneoff', 'one-off', 'once', 'একবার'],
+  on: ['ai', 'on', 'resume', 'start', 'auto', 'এআই', 'চালু'],
+  all_off: ['alloff', 'all-off', 'allstop', 'সবঅফ'],
+  all_on: ['allon', 'all-on', 'allstart', 'সবচালু'],
+  list: ['list', 'paused', 'লিস্ট'],
+  status: ['status', 'স্ট্যাটাস'],
+  help: ['help', 'commands', 'cmd', 'হেল্প'],
+  myid: ['myid', 'psid', 'id'],
+  login: ['login', 'admin'],
+  logout: ['logout']
+};
+function parseChatCommand(rawText) {
+  const t = String(rawText || '').normalize('NFKC').replace(/[\u200b-\u200d\u2060\ufeff]/g, '').trim().toLowerCase();
+  const m = t.match(/^[.\/!#\u0964]\s*([^\s.\/!#\u0964]+)\s*(.*)$/u);
+  if (!m) return null;
+  const word = m[1];
+  const action = Object.keys(CHAT_COMMAND_WORDS).find(a => CHAT_COMMAND_WORDS[a].includes(word));
+  if (!action) return null;
+  const args = (action === 'login' ? String(rawText || '').normalize('NFKC').trim().replace(/^[.\/!#\u0964]\s*\S+\s*/u, '') : m[2]).replace(/[.!?\u0964\s]+$/u, '').trim();
+  return { action, word, args };
+}
+function parseDurationMs(value) {
+  const t = bnToEnDigits(String(value || '')).toLowerCase().replace(/\s+/g, '');
+  const m = t.match(/^(\d+(?:\.\d+)?)(m|min|mins|minute|minutes|মিনিট|h|hr|hrs|hour|hours|ঘণ্টা|ঘন্টা|d|day|days|দিন)?$/);
+  if (!m) return null;
+  const unit = m[2] || 'm';
+  const mult = /^(?:h|hr|hrs|hour|hours|ঘণ্টা|ঘন্টা)$/.test(unit) ? 3600000 : /^(?:d|day|days|দিন)$/.test(unit) ? 86400000 : 60000;
+  const ms = Number(m[1]) * mult;
+  return ms > 0 && ms <= 30 * 86400000 ? ms : null;
+}
+function formatDuration(ms) {
+  const mins = Math.max(1, Math.round(ms / 60000));
+  if (mins < 60) return `${mins} মিনিট`;
+  if (mins < 1440) return `${Math.round(mins / 60 * 10) / 10} ঘণ্টা`;
+  return `${Math.round(mins / 1440 * 10) / 10} দিন`;
+}
+function buildAdminChatHelp(oneOffPauseMs) {
+  return `🛠️ অ্যাডমিন কমান্ড
+.list — যাদের AI বন্ধ আছে
+.human [কাস্টমার] — ওই কাস্টমারের AI বন্ধ (.ai না দেওয়া পর্যন্ত)
+.1off [কাস্টমার] [মিনিট] — শুধু ওই এক কাস্টমারের AI সাময়িক বন্ধ (ডিফল্ট ${Math.round(oneOffPauseMs / 60000)} মিনিট, পরে নিজে চালু)
+.ai [কাস্টমার] — ওই কাস্টমারের AI চালু
+.alloff / .allon — সবার জন্য AI বন্ধ / চালু
+.status — বর্তমান অবস্থা
+[কাস্টমার] = নামের অংশ বা ID-এর শেষ ৩-৪ ডিজিট। না দিলে সর্বশেষ মেসেজ দেওয়া কাস্টমার।
+কাস্টমারের থ্রেডে সরাসরি .human / .1off / .ai লিখলেও কাজ করবে (Page Inbox / Business Suite)।`;
+}
+
+module.exports = {
+  normalizeText, STOPWORDS, tokenize, bnToEnDigits, toBnDigitsSafe, simpleReply, limitToFiveLines, trimToSentence,
+  scoreRecord, extractUrls, isFacebookLink, splitForMessenger, stripMessengerMarkdown, normalizeMessengerLinks,
+  extractStructuredObject, salvageStructuredFields,
+  PRODUCT_CATEGORY_RULES, detectCategoryKeys, getCategoryLabel, getExplicitProductCategoryIntent, getProductCategoryKey,
+  MAX_ORDER_QTY, BANGLISH_ORDER_RE, HOWTO_WORDS_RE, ORDER_WORDS_RE, isExplicitOrderIntent, isHowToOrderQuestion, isYes, isNo,
+  PHONE_RE, extractPhone, stripPhones, looksLikeQuestion, BD_PLACE_RE, cleanAddress, extractAddress,
+  isBillingQuestion, extractQuantity, getDeliveryFee, shortProductName, buildSmartBillReply,
+  VEHICLE_FITMENT_DATA, compactVehicleText, findVehicleCompatibility, vehicleVariantSpecified,
+  VEHICLE_FITMENT_HANDOFF_REPLY, describeVehicle, buildVehicleFitmentReply, isVehicleHeadlightFitmentInquiry,
+  VEHICLE_FAMILY_HINTS, findVehicleFamilyHint, MODEL_YEAR_RE, extractModelYear, isYearOnlyMessage,
+  vehicleYearInRange, buildVehicleYearReply,
+  productFacts, SALES_AND_QUALITY_RULES,
+  transcribeAudio,
+  CHAT_COMMAND_WORDS, parseChatCommand, parseDurationMs, formatDuration, buildAdminChatHelp
+};
