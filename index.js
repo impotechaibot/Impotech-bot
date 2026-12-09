@@ -606,7 +606,11 @@ async function generateAIResponse(customerText, attachments = [], senderId, inco
   const systemBase = buildSystemPrompt(relevantProducts, relevantFaqs, promptHistory, memory, topicContext);
   const outputContract = `\n\nআউটপুট ফরম্যাট বাধ্যতামূলক: বৈধ JSON object দিন (Markdown fence নয়): {"reply": "...", "productId": "<ID বা null>", "imageDescription": "...", "confidence": 0.9}\nLIVE catalog choices: ${catalogChoicesText}`;
   const prior = promptHistory.map(x => ({ role: x.role === 'assistant' ? 'assistant' : 'user', content: x.text }));
-  const userContent = hasImages ? [{ type: 'text', text: `বর্তমান গ্রাহক বার্তা: ${query}\nসংযুক্ত ছবি ও LIVE catalog choices মিলিয়ে পণ্য শনাক্ত করে উত্তর দিন।` }, ...imageParts] : query;
+  const userContent = hasImages ? [{
+    type: 'text',
+    text: `বর্তমান গ্রাহক বার্তা: ${query}
+ছবিতে Facebook/সোশ্যাল মিডিয়ার বিজ্ঞাপন বা স্ক্রিনশট থাকলেও সেটির ভেতরের আসল পণ্যটি ভালোভাবে দেখুন। শুধু ছবির UI বা কমেন্ট দেখে সিদ্ধান্ত নেবেন না। পণ্যের গঠন, গায়ের লেখা, H4 সকেট, গোল প্রজেক্টর লেন্স, বক্সের লেখা এবং LIVE catalog-এর keywords/specifications মিলিয়ে সঠিক productId নির্বাচন করুন। H4 Mini Projection LED Headlight লেখা বা H4 LED mini-projector bulb দেখা গেলে ক্যাটালগে থাকা H4 LED মিনি প্রজেক্টর হেডলাইটের সঙ্গে মিলিয়ে দেখুন। নিশ্চিত মিল না পেলে productId null দিন; অনুমান করে অন্য পণ্য নির্বাচন করবেন না।`
+  }, ...imageParts] : query;
 
   const raw = await callOpenRouter([{ role: 'system', content: systemBase + outputContract }, ...prior, { role: 'user', content: userContent }], TEXT_MODEL, { maxTokens: MAX_OUTPUT_TOKENS, temperature: 0.1 });
   let parsed = extractStructuredObject(raw) || salvageStructuredFields(raw);
@@ -624,6 +628,30 @@ async function generateAIResponse(customerText, attachments = [], senderId, inco
     const mentioned = core.findExactProduct(reply, false);
     if (mentioned && (!previousActive || String(mentioned.id) !== String(previousActive.id))) selectedProduct = mentioned;
   }
+
+  // Vision fallback: match the model's visual description against the LIVE catalog
+  // (keywords, tags, model names and specifications), not only exact product names.
+  if (hasImages && !selectedProduct) {
+    const visionHint = `${imageDescription} ${reply}`.trim();
+    const visionMatches = core.findRelevantProducts(visionHint);
+    if (visionMatches.length === 1) selectedProduct = visionMatches[0];
+
+    // H4 mini-projector bulbs are often shown inside social-media/ad screenshots.
+    // Use catalog specifications to resolve this only when exactly one H4 projector exists.
+    if (!selectedProduct && /\bh\s*4\b|h4|mini[ -]?(?:projection|projector)/i.test(visionHint)) {
+      const h4Projectors = products.filter(p => {
+        const catalogText = [
+          p.name, p.model, p.category, p.description, p.shortDescription,
+          ...(Array.isArray(p.keywords) ? p.keywords : []),
+          ...(Array.isArray(p.tags) ? p.tags : []),
+          ...(Array.isArray(p.specifications) ? p.specifications : [])
+        ].join(' ');
+        return /\bh\s*4\b|h4/i.test(catalogText) && /projector|প্রজেক্টর/i.test(catalogText);
+      });
+      if (h4Projectors.length === 1) selectedProduct = h4Projectors[0];
+    }
+  }
+
   if (hasImages && !selectedProduct) {
     const hint = `${imageDescription} ${reply}`, cats = detectCategoryKeys(hint);
     if (cats.length === 1) {
