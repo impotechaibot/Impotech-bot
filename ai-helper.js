@@ -47,7 +47,82 @@ function shortName(p) {
 }
 
 // -----------------------------------------------------------------------------
-// 1. OpenRouter Resilient Caller (fixes xiaomi/mimo-v2.6-flash reasoning empty-content bug)
+// 1. Message Sanitization & Vision Image Fetching
+// -----------------------------------------------------------------------------
+function mergeMessageContents(prevContent, nextContent) {
+  if (typeof prevContent === 'string' && typeof nextContent === 'string') {
+    return `${prevContent}\n${nextContent}`.trim();
+  }
+  const toParts = c => Array.isArray(c) ? c : (String(c || '').trim() ? [{ type: 'text', text: String(c).trim() }] : []);
+  return [...toParts(prevContent), ...toParts(nextContent)];
+}
+
+function sanitizeMessagesForOpenRouter(messages = []) {
+  const cleaned = [];
+  for (const m of messages) {
+    if (!m || !m.role) continue;
+    const isEmptyStr = typeof m.content === 'string' && !m.content.trim();
+    const isEmptyArr = Array.isArray(m.content) && m.content.length === 0;
+    if (isEmptyStr || isEmptyArr) continue;
+
+    if (cleaned.length && cleaned[cleaned.length - 1].role === m.role && m.role !== 'system') {
+      cleaned[cleaned.length - 1] = {
+        role: m.role,
+        content: mergeMessageContents(cleaned[cleaned.length - 1].content, m.content)
+      };
+    } else {
+      cleaned.push({ role: m.role, content: m.content });
+    }
+  }
+  return cleaned;
+}
+
+function detectImageMimeFromBuffer(buf, headerContentType = '') {
+  if (buf && buf.length >= 12) {
+    if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) return 'image/jpeg';
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) return 'image/png';
+    if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+    if (buf.subarray(0, 4).toString('ascii') === 'GIF8') return 'image/gif';
+  }
+  const ct = String(headerContentType || '').split(';')[0].trim().toLowerCase();
+  if (ct.startsWith('image/')) return ct;
+  return null;
+}
+
+async function fetchImagePartsForVision(imageAttachments = [], maxAttachmentBytes = 25 * 1024 * 1024) {
+  const imageParts = [];
+  for (let i = 0; i < imageAttachments.length; i++) {
+    const imgUrl = imageAttachments[i]?.payload?.url;
+    if (!imgUrl) continue;
+    try {
+      const r = await axios.get(imgUrl, {
+        responseType: 'arraybuffer',
+        timeout: 20000,
+        maxContentLength: maxAttachmentBytes,
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ImpotechBot/1.0)' }
+      });
+      const buf = Buffer.from(r.data);
+      const mime = detectImageMimeFromBuffer(buf, r.headers?.['content-type']);
+      if (!mime) {
+        console.warn('[VISION] Unknown content-type; passing URL fallback', { index: i, ct: r.headers?.['content-type'] });
+        imageParts.push({ type: 'text', text: `বর্তমান মেসেজের গ্রাহকের ছবি ${i + 1}:` });
+        imageParts.push({ type: 'image_url', image_url: { url: imgUrl } });
+        continue;
+      }
+      console.log('[VISION] Image downloaded', { index: i, mime, bytes: buf.length });
+      imageParts.push({ type: 'text', text: `বর্তমান মেসেজের গ্রাহকের ছবি ${i + 1}:` });
+      imageParts.push({ type: 'image_url', image_url: { url: `data:${mime};base64,${buf.toString('base64')}` } });
+    } catch (e) {
+      console.error('[VISION] Download failed; using URL fallback', { index: i, message: e.response?.status || e.message });
+      imageParts.push({ type: 'text', text: `বর্তমান মেসেজের গ্রাহকের ছবি ${i + 1}:` });
+      imageParts.push({ type: 'image_url', image_url: { url: imgUrl } });
+    }
+  }
+  return imageParts;
+}
+
+// -----------------------------------------------------------------------------
+// 2. OpenRouter Resilient Caller (MiMo-V2.6-Flash Vision & Reasoning safe)
 // -----------------------------------------------------------------------------
 async function callOpenRouterResilient({
   apiKey,
@@ -57,7 +132,7 @@ async function callOpenRouterResilient({
   messages,
   maxTokens = 2048,
   temperature = 0.2,
-  timeoutMs = 45000,
+  timeoutMs = 60000,
   maxAttachmentBytes = 25 * 1024 * 1024,
   reasoning = null,
   omitReasoning = false,
@@ -67,13 +142,22 @@ async function callOpenRouterResilient({
 }) {
   if (!apiKey) throw new Error('OPENROUTER_API_KEY is not configured');
 
+  const safeMessages = sanitizeMessagesForOpenRouter(messages);
+  const hasVisionInput = safeMessages.some(m => Array.isArray(m.content) && m.content.some(p => p?.type === 'image_url'));
   const baseMaxTokens = Math.max(Number(maxTokens) || 2048, 800);
+
   const modelsToTry = [model];
-  if (fallbackModel && fallbackModel !== model && !noFallback) {
-    modelsToTry.push(fallbackModel);
+  if (!noFallback) {
+    if (hasVisionInput && model === 'xiaomi/mimo-v2.6-flash') {
+      modelsToTry.push('xiaomi/mimo-v2.6-flash-mopd');
+    }
+    if (fallbackModel && !modelsToTry.includes(fallbackModel)) {
+      modelsToTry.push(fallbackModel);
+    }
   }
 
   let lastErr = null;
+  let lastDetail = '';
   for (const activeModel of modelsToTry) {
     let reasoningMode = omitReasoning ? 'omit' : (reasoning ? 'custom' : 'disabled');
     let currentMaxTokens = baseMaxTokens;
@@ -81,7 +165,7 @@ async function callOpenRouterResilient({
     for (let attempt = 1; attempt <= 4; attempt++) {
       const payload = {
         model: activeModel,
-        messages,
+        messages: safeMessages,
         max_tokens: currentMaxTokens,
         temperature
       };
@@ -90,7 +174,8 @@ async function callOpenRouterResilient({
       else if (reasoningMode === 'low') payload.reasoning = { effort: 'low' };
 
       console.log('[OpenRouter] Request started', {
-        model: activeModel, attempt, reasoningMode, maxTokens: currentMaxTokens, messageCount: messages.length
+        model: activeModel, attempt, reasoningMode, maxTokens: currentMaxTokens,
+        messageCount: safeMessages.length, hasVisionInput
       });
 
       try {
@@ -101,7 +186,7 @@ async function callOpenRouterResilient({
             'HTTP-Referer': 'https://github.com/impotechaibot/Impotech-bot',
             'X-Title': 'ImpoTech Messenger AI Bot'
           },
-          timeout: timeoutMs,
+          timeout: hasVisionInput ? Math.max(timeoutMs, 60000) : timeoutMs,
           maxContentLength: maxAttachmentBytes,
           maxBodyLength: maxAttachmentBytes
         });
@@ -122,8 +207,8 @@ async function callOpenRouterResilient({
         );
 
         if (!reply && (choice.finish_reason === 'length' || hasReasoning) && attempt < 4) {
-          console.warn('[OpenRouter] Empty content (reasoning/length consumed tokens); retrying with higher max_tokens', {
-            model: activeModel, attempt, finishReason: choice.finish_reason, hasReasoning, usage: r.data?.usage || null
+          console.warn('[OpenRouter] Empty content (reasoning/length consumed tokens); retrying', {
+            model: activeModel, attempt, finishReason: choice.finish_reason, hasReasoning
           });
           currentMaxTokens = Math.min(Math.max(currentMaxTokens * 2, 3000), 8000);
           reasoningMode = reasoningMode === 'disabled' ? 'low' : 'omit';
@@ -152,10 +237,12 @@ async function callOpenRouterResilient({
         lastErr = e;
         const status = e.response?.status;
         const errMsg = e.response?.data?.error?.message ?? e.response?.data?.message ?? e.message;
+        lastDetail = `[${activeModel} HTTP ${status || e.code || 'ERR'}] ${errMsg}`;
         console.error('[OpenRouter] Request failed', {
-          model: activeModel, attempt, status: status ?? null, reasoningMode,
+          model: activeModel, attempt, status: status ?? null, reasoningMode, hasVisionInput,
           code: e.response?.data?.error?.code ?? e.response?.data?.code ?? e.code ?? null,
-          message: errMsg
+          message: errMsg,
+          meta: e.response?.data?.error?.metadata || null
         });
 
         if (status === 400 && reasoningMode !== 'omit') {
@@ -178,11 +265,13 @@ async function callOpenRouterResilient({
       }
     }
   }
-  throw lastErr || new Error('OpenRouter request failed');
+  const err = new Error(lastDetail || lastErr?.message || 'OpenRouter request failed');
+  err.response = lastErr?.response;
+  throw err;
 }
 
 // -----------------------------------------------------------------------------
-// 2. Sticker, Greeting, Thanks, Stock, Banglish Price & Media Detection
+// 3. Sticker, Greeting, Thanks, Stock, Banglish Price & Media Detection
 // -----------------------------------------------------------------------------
 function isStickerAttachment(att) {
   if (!att || att.type !== 'image') return false;
@@ -203,8 +292,8 @@ function buildGreetingReply(text = '', products = []) {
   const opener = hasSalam ? 'ওয়ালাইকুমুস সালাম! 😊' : 'হ্যালো! ImpoTech BD-তে স্বাগতম 😊';
   const available = (products || []).filter(p => String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK');
   const sample = available.slice(0, 4).map(p => `• ${shortName(p)}${p.price ? ` — ${p.price} টাকা` : ''}`).join('\n');
-  if (!sample) return `${opener} আমাদের বাইক ও গাড়ির লাইটিং সম্পর্কে কী জানতে চান বলুন অথবা পণ্যের ছবি পাঠান!`;
-  return `${opener} আমাদের কাছে বাইক ও গাড়ির লাইট রয়েছে:\n${sample}\nকোন পণ্যটি সম্পর্কে জানতে চান? নাম বলুন, বাইকের মডেল লিখুন অথবা ছবি পাঠান!`;
+  if (!sample) return `${opener} আমাদের বাইক ও গাড়ির লাইট সম্পর্কে কী জানতে চান বলুন অথবা ছবি পাঠান!`;
+  return `${opener} আমাদের কাছে উন্নত মানের বাইক ও গাড়ির লাইট রয়েছে:\n${sample}\nসবগুলো ক্যাশ অন ডেলিভারিতে (কোনো অগ্রিম ছাড়া) নিতে পারবেন। আপনার বাইকের মডেল বা পছন্দের লাইটটির নাম/ছবি পাঠান, আমি এখনই সাহায্য করছি! 🏍️💡`;
 }
 
 function isPureThanksOrAck(text = '') {
@@ -227,7 +316,7 @@ function getPriceReplyV2(p) {
   const out = String(p.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK';
   return out
     ? `${p.name}-এর দাম ${p.price} টাকা (তবে এটি বর্তমানে স্টকে নেই)।`
-    : `${p.name}-এর দাম ${p.price} টাকা।`;
+    : `${p.name}-এর দাম ${p.price} টাকা (ক্যাশ অন ডেলিভারি ও চেক করে নেওয়ার সুবিধা আছে)।`;
 }
 
 function isStockQuestion(text = '') {
@@ -236,26 +325,28 @@ function isStockQuestion(text = '') {
   return /\b(available|avilable|availble|stock|stok|in\s*stock)\b|(?:^|\s)(?:ache|ase|ace|আছে|স্টক|পাবো|পাব)(?=$|\s|[?।!])|পাওয়া\s*যাবে|pawa\s*jabe|stock\s*(?:ache|ase|ace|status)|ki\s*ki\s*(?:light|product|item)?\s*(?:ache|ase|ace)|কী\s*কী\s*(?:লাইট|পণ্য|আইটেম)\s*আছে|কি\s*কি\s*(?:লাইট|পণ্য|আইটেম)\s*আছে/i.test(t);
 }
 
-function buildProductStockReply(p, websiteUrl) {
+function buildProductStockReply(p, products = []) {
   if (!p) return null;
   const out = String(p.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK';
   const hasPrice = p.price !== undefined && p.price !== null && String(p.price).trim() !== '';
   if (out) {
-    return `দুঃখিত, ${p.name} বর্তমানে স্টকে নেই (Stock Out)। 😔 অন্য available লাইটগুলো দেখতে চাইলে জানান অথবা ভিজিট করুন: ${websiteUrl}`;
+    const alt = (products || []).filter(x => String(x.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK').slice(0, 2);
+    const altLine = alt.length ? `\nচাইলে আমাদের স্টকে থাকা ${alt.map(x => `${shortName(x)} (${x.price} টাকা)`).join(' বা ')} নিতে পারেন!` : '';
+    return `দুঃখিত, ${p.name} বর্তমানে স্টকে নেই (Stock Out)। 😔${altLine}`;
   }
-  return `জ্বি! ${p.name} বর্তমানে স্টকে আছে ✅${hasPrice ? ` (দাম ${p.price} টাকা)` : ''}। অর্ডার করতে ভিজিট করুন: ${websiteUrl}`;
+  return `জ্বি! ${p.name} বর্তমানে স্টকে আছে ✅${hasPrice ? ` (দাম ${p.price} টাকা)` : ''}। অগ্রিম টাকা ছাড়াই অর্ডার করতে আপনার সম্পূর্ণ ঠিকানা ও মোবাইল নম্বর পাঠান।`;
 }
 
-function buildCatalogStockOverviewReply(products = [], websiteUrl) {
+function buildCatalogStockOverviewReply(products = []) {
   const inStock = products.filter(p => String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK');
   const outStock = products.filter(p => String(p.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK');
-  if (!inStock.length) return `বর্তমানে কোনো পণ্য স্টকে নেই। আপডেট দেখতে ভিজিট করুন: ${websiteUrl}`;
+  if (!inStock.length) return 'দুঃখিত, বর্তমানে কোনো পণ্য স্টকে নেই।';
   const lines = ['আমাদের বর্তমানে স্টকে থাকা পণ্যগুলো: ✅'];
   inStock.forEach((p, i) => {
     lines.push(`${toBnDigits(i + 1)}) ${shortName(p)}${p.price ? ` — ${p.price} টাকা` : ''}`);
   });
   if (outStock.length) lines.push(`(স্টক শেষ: ${outStock.map(shortName).join(', ')})`);
-  lines.push(`বিস্তারিত দেখতে বা অর্ডার করতে ভিজিট করুন: ${websiteUrl}`);
+  lines.push('কোনটি নিতে চান? পণ্যের নাম বা আপনার সম্পূর্ণ ঠিকানা ও মোবাইল নম্বর পাঠালেই অর্ডার কনফার্ম করে দেব! 😊');
   return lines.join('\n');
 }
 
@@ -278,7 +369,7 @@ function isShortVisualReference(text = '') {
 }
 
 // -----------------------------------------------------------------------------
-// 3. Vision Catalog Payload & Offline Fallback
+// 4. Vision Catalog Payload, Salesman Nudge, 5-7 Min Follow-up & Offline Fallback
 // -----------------------------------------------------------------------------
 function buildCatalogChoicesForAI(products = []) {
   return products.map(p => ({
@@ -298,25 +389,56 @@ function buildCatalogChoicesForAI(products = []) {
   }));
 }
 
-function buildOfflineCatalogFallback({ text, products, activeProduct, relevantProducts, bestFaq, websiteUrl }) {
+function buildOfflineCatalogFallback({ text, products, activeProduct, relevantProducts, bestFaq }) {
   if (isPureGreeting(text, {})) return buildGreetingReply(text, products);
   if (isStockQuestion(text)) {
-    return activeProduct ? buildProductStockReply(activeProduct, websiteUrl) : buildCatalogStockOverviewReply(products, websiteUrl);
+    return activeProduct ? buildProductStockReply(activeProduct, products) : buildCatalogStockOverviewReply(products);
   }
   const target = activeProduct || (relevantProducts && relevantProducts.length === 1 ? relevantProducts[0] : null);
   if (target) {
     const out = String(target.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK';
     const priceLine = target.price ? `দাম: ${target.price} টাকা` : '';
-    const stockLine = out ? 'স্টক: বর্তমানে স্টকে নেই' : 'স্টক: ইন স্টক ✅';
+    const stockLine = out ? 'স্টক: বর্তমানে স্টকে নেই' : 'স্টক: ইন স্টক ✅ (ক্যাশ অন ডেলিভারি)';
     const desc = String(target.shortDescription || target.description || '').slice(0, 180);
-    return [shortName(target), [priceLine, stockLine].filter(Boolean).join(' | '), desc, `অর্ডার/বিস্তারিত: ${websiteUrl}`].filter(Boolean).join('\n');
+    const cta = out ? '' : 'অর্ডার কনফার্ম করতে আপনার সম্পূর্ণ ঠিকানা ও সচল মোবাইল নম্বর পাঠান।';
+    return [shortName(target), [priceLine, stockLine].filter(Boolean).join(' | '), desc, cta].filter(Boolean).join('\n');
   }
   if (bestFaq && bestFaq.answer) return String(bestFaq.answer).trim();
   return null;
 }
 
+function appendSalesNudge(reply, { customerText = '', activeProduct = null, hasOrderDraft = false } = {}) {
+  const base = String(reply || '').trim();
+  if (!base) return base;
+  if (hasOrderDraft) return base;
+  if (/[?？]/.test(base.split('\n').slice(-2).join('\n'))) return base;
+  if (/(?:ঠিকানা|মোবাইল|অর্ডার\s*কর|অর্ডার\s*দিতে|ইনবক্সে|প্রতিনিধি)/i.test(base)) return base;
+  const t = defaultNormalize(customerText);
+  if (!t || /^(?:না|no|nah|nope|ধন্যবাদ|thanks?|thank you|ok|okay|ঠিক আছে|আচ্ছা|bye)/i.test(t)) return base;
+  if (activeProduct && String(activeProduct.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK') return base;
+  const nudge = activeProduct
+    ? `অর্ডার করতে চান? শুধু আপনার সম্পূর্ণ ঠিকানা ও মোবাইল নম্বর পাঠালেই ক্যাশ অন ডেলিভারিতে বুক করে দেব! 📦`
+    : `আপনার বাইকের মডেল বা কোন লাইটটি দেখতে চাচ্ছেন জানালে আমি এখনই সঠিকটি সাজেস্ট করে দিচ্ছি! 🏍️💡`;
+  return `${base}\n\n${nudge}`;
+}
+
+function buildQuickFollowupMessage({ activeProduct = null, orderDraft = null } = {}) {
+  if (orderDraft) {
+    return 'স্যার, আপনার অর্ডারটি কনফার্ম করতে শুধু সম্পূর্ণ ঠিকানা ও সচল মোবাইল নম্বরটি পাঠালেই হয়ে যাবে! 😊 কোনো অগ্রিম টাকা লাগবে না, প্রোডাক্ট হাতে পেয়ে চেক করে টাকা দেবেন।';
+  }
+  if (activeProduct) {
+    const out = String(activeProduct.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK';
+    if (out) {
+      return `স্যার, ${shortName(activeProduct)} বর্তমানে স্টক আউট থাকায় আমাদের স্টকে থাকা অন্য লাইটগুলো দেখতে চাইলে জানান! 😊`;
+    }
+    const pricePart = activeProduct.price ? ` (${activeProduct.price} টাকা)` : '';
+    return `স্যার, ${shortName(activeProduct)}${pricePart} নিয়ে আর কোনো প্রশ্ন আছে কি? অর্ডার করতে চাইলে শুধু আপনার সম্পূর্ণ ঠিকানা ও সচল মোবাইল নম্বর পাঠান—ডেলিভারিম্যানের সামনে চেক করে নিতে পারবেন! 🏍️💡`;
+  }
+  return 'স্যার, আপনার বাইক বা গাড়ির মডেলটি জানালে কিংবা কোন লাইটটি খুঁজছেন বললে আমি এখনই সঠিক পরামর্শ ও দাম জানিয়ে দিচ্ছি! 😊';
+}
+
 // -----------------------------------------------------------------------------
-// 4. Rapid Multi-Message Batcher
+// 5. Rapid Multi-Message Batcher
 // -----------------------------------------------------------------------------
 function createMessageBatcher({ getDelayMs, onTyping, onFlush }) {
   const batches = new Map();
@@ -354,6 +476,8 @@ function createMessageBatcher({ getDelayMs, onTyping, onFlush }) {
 
 module.exports = {
   getCustomBotInstructions,
+  sanitizeMessagesForOpenRouter,
+  fetchImagePartsForVision,
   callOpenRouterResilient,
   isStickerAttachment,
   isPureGreeting,
@@ -369,5 +493,7 @@ module.exports = {
   isShortVisualReference,
   buildCatalogChoicesForAI,
   buildOfflineCatalogFallback,
+  appendSalesNudge,
+  buildQuickFollowupMessage,
   createMessageBatcher
 };
