@@ -5,7 +5,7 @@ const aiHelper = require('./ai-helper');
 const svc = require('./bot-services');
 
 const {
-  normalizeText, bnToEnDigits, toBnDigitsSafe, limitToFiveLines, scoreRecord,
+  normalizeText, banglaSkeleton, tokenFuzzyMatches, tokenize, bnToEnDigits, toBnDigitsSafe, limitToFiveLines, scoreRecord,
   isFacebookLink, detectCategoryKeys, getExplicitProductCategoryIntent, getProductCategoryKey,
   MAX_ORDER_QTY, isExplicitOrderIntent, isHowToOrderQuestion, isNo,
   extractPhone, stripPhones, looksLikeQuestion, cleanAddress, extractAddress,
@@ -26,8 +26,11 @@ module.exports = function initBotCore(ctx) {
   const AUTO_ALIAS_NOISE = new Set(['বাইক','ও','কার','এবং','and','for','motorcycle','bike','car','led','এলইডি','light','lights','লাইট','ফোগ','fog','spotlight','স্পটলাইট','projector','প্রজেক্টর','headlight','হেডলাইট','with','উইথ','এর','the','a','of','universal','mini','মিনি','বাইকের','গাড়ির'].map(normalizeText));
   let autoAliasCache = { key: null, map: new Map() };
 
+  // Meta automated greeting/ad echo patterns that should NOT trigger human takeover
+  const AUTOMATED_META_ECHO_RE = /^(?:hi\s+[^!]+!\s*please let us know how we can help you\.?|call now for faster service\.?|an audio call prompt was sent\.?|thanks? for (?:messaging|contacting) us\.?|we(?:'ve| have) received your message\.?|আপনার মেসেজের জন্য ধন্যবাদ)/i;
+
   // ---------------------------------------------------------------------------
-  // 1. Product Lookup, Topic & FAQ Search
+  // 1. Product Lookup (Exact + Bangla Phonetic/Fuzzy), Topic & FAQ Search
   // ---------------------------------------------------------------------------
   function getProductIdentifiers(p, useAuto = false) {
     const aliases = (Array.isArray(p.aliases) ? p.aliases : []).filter(a => !GENERIC_PRODUCT_IDENTIFIERS.has(normalizeText(a)));
@@ -70,7 +73,40 @@ module.exports = function initBotCore(ctx) {
   function findExactProduct(query, useAuto = true) {
     const q = normalizeText(query); if (!q) return null;
     const matches = ctx.getProducts().filter(p => getProductIdentifiers(p, useAuto).some(name => name.length >= 3 && (` ${q} `).includes(` ${name} `)));
-    return matches.length === 1 ? matches[0] : null;
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) return null;
+    if (useAuto) {
+      const fuzzy = findBestProductFuzzy(q);
+      if (fuzzy) return fuzzy;
+    }
+    return null;
+  }
+  function findBestProductFuzzy(query) {
+    const qTokens = tokenize(query);
+    if (!qTokens.length) return null;
+    const qSk = banglaSkeleton(query);
+    const scored = [];
+    for (const p of ctx.getProducts()) {
+      const idents = getProductIdentifiers(p, true);
+      let best = 0;
+      for (const ident of idents) {
+        const iSk = banglaSkeleton(ident);
+        if (iSk.length >= 4 && qSk.includes(iSk)) { best = Math.max(best, 40); continue; }
+        const iWords = ident.split(/\s+/).filter(Boolean);
+        let hits = 0;
+        for (const qt of qTokens) {
+          if (iWords.some(iw => tokenFuzzyMatches(qt, iw))) hits++;
+        }
+        if (hits >= 2 || (hits === 1 && iWords.length <= 2 && qTokens.some(t => t.length >= 4))) {
+          best = Math.max(best, hits * 15);
+        }
+      }
+      if (best >= 15) scored.push({ p, score: best });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    if (!scored.length) return null;
+    if (scored.length > 1 && scored[0].score === scored[1].score) return null;
+    return scored[0].p;
   }
   function findProductFromRecentContext(senderId) {
     const active = findActiveProduct(senderId);
@@ -507,7 +543,7 @@ module.exports = function initBotCore(ctx) {
     if (!product) cands.push({ kind: 'product', key: 'product', text: 'আপনি ঠিক কোন পণ্যটি দেখছেন? পণ্যের নাম বা ছবি পাঠালে আমি দাম, ফিটিং ও সব তথ্য এখনই জানিয়ে দিচ্ছি 📸' });
     if (!row && lightTopic) cands.push({ kind: 'vehicle', key: 'vehicle', text: `আপনার বাইক বা গাড়ির মডেল ও সাল কত? জানালে আমি এখনই মিলিয়ে বলে দিচ্ছি ${product ? 'এই লাইটটি' : 'লাইটটি'} সরাসরি ফিট হবে কি না 🏍️`, pending: { kind: 'vehicle' } });
     if (product && productHasMedia(product) && !alreadyServedMedia(senderId)) cands.push({ kind: 'media', key: `media:${product.id}`, text: 'লাইটের আলো কেমন হয় তা ভিডিও বা ছবিতে দেখতে চান? 🎥' });
-    if (product) cands.push({ kind: 'order', key: `order:${product.id}`, repeatable: true, text: 'সব ঠিক থাকলে অর্ডার করতে চান? “অর্ডার করব” লিখুন, আমি ওয়েবসাইটের লিংক দিয়ে দিচ্ছি 🛒' });
+    if (product) cands.push({ kind: 'order', key: `order:${product.id}`, repeatable: true, text: 'সব ঠিক থাকলে অর্ডার করতে চান? ইনবক্সে সম্পূর্ণ ঠিকানা ও মোবাইল নম্বর পাঠালেই অর্ডার বুক করে দেব! 📦' });
     cands.push({ kind: 'more', key: 'more', repeatable: true, text: 'আর কোনো মডেল বা পণ্যের তথ্য লাগলে বলুন, আমি এখনই জানিয়ে দিচ্ছি 😊' });
     const allowed = x => (!opts.only || opts.only.includes(x.kind)) && !(opts.exclude || []).includes(x.kind);
     const usable = cands.filter(allowed);
@@ -528,7 +564,7 @@ module.exports = function initBotCore(ctx) {
     } catch (err) { console.error('[Sales] question skipped:', err.message); return reply; }
   }
   function buildFitmentAnswerWithQuestion(senderId, customerText, fitmentContext) {
-    const unknownModelReply = `${VEHICLE_FITMENT_HANDOFF_REPLY}\nবাইকের পুরো নাম, সাল আর পারলে বর্তমান হেডলাইটের একটি ছবি পাঠান — আমরা দ্রুত নিশ্চিত করে জানাব 📸`;
+    const unknownModelReply = `${VEHICLE_FITMENT_HANDOFF_REPLY}\nবাইক/গাড়ির পুরো নাম, সাল অথবা বর্তমান হেডলাইট সকেটের একটি ছবি পাঠান — আমরা এখনই নিশ্চিত করে জানাব! 📸`;
     const directRow = findVehicleCompatibility(customerText);
     const family = directRow ? null : findVehicleFamilyHint(customerText);
     if (family) {
@@ -576,10 +612,13 @@ module.exports = function initBotCore(ctx) {
   function isFreeDeliveryProduct(p) {
     if (!p) return false;
     if (p.freeDelivery === true || String(p.freeDelivery).toLowerCase() === 'true') return true;
-    return ctx.getFaqs().some(f => String(f?.productId ?? '') === String(p.id)
-      && /ডেলিভারি|delivery/i.test(String(f.question || f.q || ''))
-      && /ফ্রি|ফ্রী|free/i.test(String(f.answer || ''))
-      && !/^\s*(?:না|no)\b/i.test(String(f.answer || '')));
+    const pNameNorm = normalizeText(shortProductName(p));
+    return ctx.getFaqs().some(f => {
+      const q = String(f.question || f.q || ''), a = String(f.answer || '');
+      if (!/ডেলিভারি|delivery/i.test(q) || !/ফ্রি|ফ্রী|free/i.test(a) || /^\s*(?:না|no)\b/i.test(a)) return false;
+      if (String(f?.productId ?? '') === String(p.id)) return true;
+      return pNameNorm.length >= 4 && normalizeText(a).includes(pNameNorm) && /শুধু|only/i.test(a);
+    });
   }
   function createMessengerOrder(senderId, draft, messageId) {
     const db = ctx.getDb(), id = String(senderId || '').trim();
@@ -609,7 +648,7 @@ module.exports = function initBotCore(ctx) {
     const lines = ['ধন্যবাদ! আপনার অর্ডারের তথ্য পেয়েছি। ✅', `পণ্য: ${shortProductName(product)} × ${order.quantity}`];
     if (order.subtotal !== null && order.subtotal !== undefined) lines.push(`মূল্য: ${order.subtotal} টাকা | ডেলিভারি: ${fee}${order.total !== null && order.total !== undefined ? ` | সর্বমোট: ${order.total} টাকা` : ''}`);
     lines.push(`ঠিকানা: ${order.customerAddress}`, `মোবাইল: ${order.customerPhone}`, `আমাদের প্রতিনিধি শীঘ্রই যোগাযোগ করে অর্ডারটি নিশ্চিত করবেন। প্রয়োজনে কল করুন: ${config.HELPLINE}`);
-    await ctx.sendFacebookMessage(id, lines.join('\n'));
+    await ctx.sendFacebookMessage(id, lines.join('\n'), { skipQuickFollowup: true });
     return true;
   }
   async function handleOrderFlow(senderId, text, messageId) {
@@ -641,7 +680,7 @@ module.exports = function initBotCore(ctx) {
     }
 
     draft.productId = String(product.id); draft.stage = 'awaiting_details';
-    const qty = extractQuantity(customerText);
+    const qty = extractQuantity(customerText, product);
     if (qty && qty > MAX_ORDER_QTY) { ctx.saveStorage(); await ctx.sendFacebookMessage(id, `আপনি ${qty}টি লিখেছেন—সংখ্যাটি ঠিক আছে কি? কতটি নিতে চান নিশ্চিত করে জানাবেন (১ থেকে ${MAX_ORDER_QTY}-এর মধ্যে)।`); return true; }
     if (qty) draft.quantity = qty;
     const phone = extractPhone(customerText); if (phone) draft.phone = phone;
@@ -731,7 +770,7 @@ module.exports = function initBotCore(ctx) {
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Chat Control & Page Inbox Echo Handling
+  // 5. Chat Control & Page Inbox Echo Handling (Immediate Takeover on Direct Admin Msg)
   // ---------------------------------------------------------------------------
   function noteChatCommand(source, label) {
     config.chatControlStats.commandsHandled++;
@@ -880,13 +919,19 @@ module.exports = function initBotCore(ctx) {
         }
         if (['list', 'status', 'help', 'myid', 'login', 'logout'].includes(cmd.action)) return;
       }
+
       if (!config.AUTO_TAKEOVER_ON_ADMIN_REPLY || db.isGlobalPaused) return;
-      if (text && config.HUMAN_ECHO_IGNORE_RE && config.HUMAN_ECHO_IGNORE_RE.test(text)) return;
-      const c = db.customers[customerId];
-      if (c?.firstContactAt && Date.now() - Number(c.firstContactAt) < config.HUMAN_ECHO_IGNORE_NEW_MS) return;
+      // Ignore only Facebook's own automated welcome / ad-prompt echoes (Bangla & English)
+      if (text && (AUTOMATED_META_ECHO_RE.test(text) || (config.HUMAN_ECHO_IGNORE_RE && config.HUMAN_ECHO_IGNORE_RE.test(text)))) return;
+
+      ctx.ensureCustomer(customerId);
+      if (typeof ctx.recordAdminEcho === 'function') {
+        ctx.recordAdminEcho(customerId, text || '[Admin Media]', message.mid || null);
+      }
       const existing = db.takeovers[customerId];
       if (existing?.isPaused && !existing.expiresAt && ctx.getTakeoverState(customerId)) return;
-      await ctx.setTakeoverState(customerId, true, 'Human agent replied from Page Inbox', { expiresInMs: config.HUMAN_REPLY_PAUSE_MS });
+      const pauseOpts = config.HUMAN_REPLY_PAUSE_MS > 0 ? { expiresInMs: config.HUMAN_REPLY_PAUSE_MS } : {};
+      await ctx.setTakeoverState(customerId, true, 'Admin messaged customer directly from Page Inbox', pauseOpts);
     } catch (err) {
       config.chatControlStats.lastEchoError = err?.message || String(err);
       console.error('[Takeover] Echo handling failed:', err.message);
@@ -894,7 +939,7 @@ module.exports = function initBotCore(ctx) {
   }
 
   return {
-    findExactProduct, findRelevantProducts, findRelevantFaqs, findBestFaqMatch, catalogProductForUrl,
+    findExactProduct, findBestProductFuzzy, findRelevantProducts, findRelevantFaqs, findBestFaqMatch, catalogProductForUrl,
     findActiveProduct, getActiveCategory, rememberActiveProduct, clearActiveProduct, setActiveCategory, getCurrentTopic,
     resolveConversationTopic, syncActiveProductFromReply,
     getProductMediaUrls, getMediaTypes, isLightQualityQuestion, getProductMediaReply,
@@ -902,7 +947,7 @@ module.exports = function initBotCore(ctx) {
     rememberVehicleModel, getKnownVehicleCompatibility,
     resolvePendingVehicleAnswer, noteQueuedCustomerText, findVehicleFromSplitMessages, shouldHoldForSplitVehicleMessage, savedRecentVehicleRow,
     appendSalesQuestion, buildFitmentAnswerWithQuestion,
-    getOrderDraft, customerHasOrder, finalizeOrder, handleOrderFlow,
+    getOrderDraft, customerHasOrder, isFreeDeliveryProduct, finalizeOrder, handleOrderFlow,
     cancelFollowup, scheduleFollowup, armFollowupTimer, restoreFollowupTasks,
     setGlobalAiPause, handleAdminChatCommand, handlePageEcho
   };
