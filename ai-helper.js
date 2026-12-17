@@ -19,7 +19,7 @@ function getCustomBotInstructions() {
     if (!fs.existsSync(INSTRUCTIONS_PATH)) return '';
     const stat = fs.statSync(INSTRUCTIONS_PATH);
     if (stat.mtimeMs !== cachedInstructions.mtimeMs) {
-      cachedInstructions.text = fs.readFileSync(INSTRUCTIONS_PATH, 'utf8').trim().slice(0, 4500);
+      cachedInstructions.text = fs.readFileSync(INSTRUCTIONS_PATH, 'utf8').trim().slice(0, 3000);
       cachedInstructions.mtimeMs = stat.mtimeMs;
     }
     return cachedInstructions.text;
@@ -47,7 +47,7 @@ function shortName(p) {
 }
 
 // -----------------------------------------------------------------------------
-// 1. Message Sanitization & Vision Image Fetching
+// 1. Message Sanitization & Parallel Vision Image Fetching
 // -----------------------------------------------------------------------------
 function mergeMessageContents(prevContent, nextContent) {
   if (typeof prevContent === 'string' && typeof nextContent === 'string') {
@@ -90,39 +90,41 @@ function detectImageMimeFromBuffer(buf, headerContentType = '') {
 }
 
 async function fetchImagePartsForVision(imageAttachments = [], maxAttachmentBytes = 25 * 1024 * 1024) {
-  const imageParts = [];
-  for (let i = 0; i < imageAttachments.length; i++) {
-    const imgUrl = imageAttachments[i]?.payload?.url;
-    if (!imgUrl) continue;
+  const tasks = imageAttachments.map(async (att, i) => {
+    const imgUrl = att?.payload?.url;
+    if (!imgUrl) return [];
     try {
       const r = await axios.get(imgUrl, {
         responseType: 'arraybuffer',
-        timeout: 20000,
+        timeout: 12000,
         maxContentLength: maxAttachmentBytes,
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ImpotechBot/1.0)' }
       });
       const buf = Buffer.from(r.data);
       const mime = detectImageMimeFromBuffer(buf, r.headers?.['content-type']);
       if (!mime) {
-        console.warn('[VISION] Unknown content-type; passing URL fallback', { index: i, ct: r.headers?.['content-type'] });
-        imageParts.push({ type: 'text', text: `বর্তমান মেসেজের গ্রাহকের ছবি ${i + 1}:` });
-        imageParts.push({ type: 'image_url', image_url: { url: imgUrl } });
-        continue;
+        return [
+          { type: 'text', text: `বর্তমান মেসেজের গ্রাহকের ছবি ${i + 1}:` },
+          { type: 'image_url', image_url: { url: imgUrl } }
+        ];
       }
-      console.log('[VISION] Image downloaded', { index: i, mime, bytes: buf.length });
-      imageParts.push({ type: 'text', text: `বর্তমান মেসেজের গ্রাহকের ছবি ${i + 1}:` });
-      imageParts.push({ type: 'image_url', image_url: { url: `data:${mime};base64,${buf.toString('base64')}` } });
-    } catch (e) {
-      console.error('[VISION] Download failed; using URL fallback', { index: i, message: e.response?.status || e.message });
-      imageParts.push({ type: 'text', text: `বর্তমান মেসেজের গ্রাহকের ছবি ${i + 1}:` });
-      imageParts.push({ type: 'image_url', image_url: { url: imgUrl } });
+      return [
+        { type: 'text', text: `বর্তমান মেসেজের গ্রাহকের ছবি ${i + 1}:` },
+        { type: 'image_url', image_url: { url: `data:${mime};base64,${buf.toString('base64')}` } }
+      ];
+    } catch (_) {
+      return [
+        { type: 'text', text: `বর্তমান মেসেজের গ্রাহকের ছবি ${i + 1}:` },
+        { type: 'image_url', image_url: { url: imgUrl } }
+      ];
     }
-  }
-  return imageParts;
+  });
+  const nested = await Promise.all(tasks);
+  return nested.flat();
 }
 
 // -----------------------------------------------------------------------------
-// 2. OpenRouter Resilient Caller (MiMo-V2.6-Flash Vision & Reasoning safe)
+// 2. OpenRouter Fast Resilient Caller
 // -----------------------------------------------------------------------------
 async function callOpenRouterResilient({
   apiKey,
@@ -130,9 +132,9 @@ async function callOpenRouterResilient({
   model,
   fallbackModel = '',
   messages,
-  maxTokens = 2048,
-  temperature = 0.2,
-  timeoutMs = 60000,
+  maxTokens = 900,
+  temperature = 0.1,
+  timeoutMs = 25000,
   maxAttachmentBytes = 25 * 1024 * 1024,
   reasoning = null,
   omitReasoning = false,
@@ -144,7 +146,7 @@ async function callOpenRouterResilient({
 
   const safeMessages = sanitizeMessagesForOpenRouter(messages);
   const hasVisionInput = safeMessages.some(m => Array.isArray(m.content) && m.content.some(p => p?.type === 'image_url'));
-  const baseMaxTokens = Math.max(Number(maxTokens) || 2048, 800);
+  const baseMaxTokens = Math.max(Number(maxTokens) || 900, 500);
 
   const modelsToTry = [model];
   if (!noFallback) {
@@ -162,7 +164,7 @@ async function callOpenRouterResilient({
     let reasoningMode = omitReasoning ? 'omit' : (reasoning ? 'custom' : 'disabled');
     let currentMaxTokens = baseMaxTokens;
 
-    for (let attempt = 1; attempt <= 4; attempt++) {
+    for (let attempt = 1; attempt <= 3; attempt++) {
       const payload = {
         model: activeModel,
         messages: safeMessages,
@@ -173,11 +175,6 @@ async function callOpenRouterResilient({
       else if (reasoningMode === 'disabled') payload.reasoning = { enabled: false };
       else if (reasoningMode === 'low') payload.reasoning = { effort: 'low' };
 
-      console.log('[OpenRouter] Request started', {
-        model: activeModel, attempt, reasoningMode, maxTokens: currentMaxTokens,
-        messageCount: safeMessages.length, hasVisionInput
-      });
-
       try {
         const r = await axios.post(url, payload, {
           headers: {
@@ -186,7 +183,7 @@ async function callOpenRouterResilient({
             'HTTP-Referer': 'https://github.com/impotechaibot/Impotech-bot',
             'X-Title': 'ImpoTech Messenger AI Bot'
           },
-          timeout: hasVisionInput ? Math.max(timeoutMs, 60000) : timeoutMs,
+          timeout: hasVisionInput ? Math.max(timeoutMs, 45000) : timeoutMs,
           maxContentLength: maxAttachmentBytes,
           maxBodyLength: maxAttachmentBytes
         });
@@ -206,11 +203,8 @@ async function callOpenRouterResilient({
           (Array.isArray(choice.message?.reasoning_details) && choice.message.reasoning_details.length)
         );
 
-        if (!reply && (choice.finish_reason === 'length' || hasReasoning) && attempt < 4) {
-          console.warn('[OpenRouter] Empty content (reasoning/length consumed tokens); retrying', {
-            model: activeModel, attempt, finishReason: choice.finish_reason, hasReasoning
-          });
-          currentMaxTokens = Math.min(Math.max(currentMaxTokens * 2, 3000), 8000);
+        if (!reply && (choice.finish_reason === 'length' || hasReasoning) && attempt < 3) {
+          currentMaxTokens = Math.min(Math.max(currentMaxTokens * 2, 2000), 6000);
           reasoningMode = reasoningMode === 'disabled' ? 'low' : 'omit';
           continue;
         }
@@ -219,46 +213,36 @@ async function callOpenRouterResilient({
 
         if (choice.finish_reason === 'length' && !allowTruncated) {
           const trimmed = trimToSentence(reply);
-          if (trimmed.length >= 15) {
-            reply = trimmed;
-          } else if (attempt < 4) {
-            currentMaxTokens = Math.min(Math.max(currentMaxTokens * 2, 3000), 8000);
+          if (trimmed.length >= 15) reply = trimmed;
+          else if (attempt < 3) {
+            currentMaxTokens = Math.min(Math.max(currentMaxTokens * 2, 2000), 6000);
             continue;
           } else {
             throw new Error('AI response truncated');
           }
         }
-
-        console.log('[OpenRouter] Response received', {
-          model: activeModel, replyLength: reply.length, finishReason: choice.finish_reason || null
-        });
         return reply;
       } catch (e) {
         lastErr = e;
         const status = e.response?.status;
         const errMsg = e.response?.data?.error?.message ?? e.response?.data?.message ?? e.message;
         lastDetail = `[${activeModel} HTTP ${status || e.code || 'ERR'}] ${errMsg}`;
-        console.error('[OpenRouter] Request failed', {
-          model: activeModel, attempt, status: status ?? null, reasoningMode, hasVisionInput,
-          code: e.response?.data?.error?.code ?? e.response?.data?.code ?? e.code ?? null,
-          message: errMsg,
-          meta: e.response?.data?.error?.metadata || null
-        });
+        console.error('[OpenRouter] Request failed', { model: activeModel, attempt, status: status ?? null, reasoningMode, message: errMsg });
 
         if (status === 400 && reasoningMode !== 'omit') {
           if (reasoningMode === 'disabled') {
             reasoningMode = 'low';
-            currentMaxTokens = Math.max(currentMaxTokens, 3000);
+            currentMaxTokens = Math.max(currentMaxTokens, 2000);
           } else {
             reasoningMode = 'omit';
-            currentMaxTokens = Math.max(currentMaxTokens, 3000);
+            currentMaxTokens = Math.max(currentMaxTokens, 2000);
           }
           continue;
         }
 
         const transient = status === 429 || (status >= 500 && status <= 599) || ['ECONNABORTED', 'ETIMEDOUT', 'ECONNRESET'].includes(e.code);
-        if (transient && attempt < 3) {
-          await sleep(1500 * attempt);
+        if (transient && attempt < 2) {
+          await sleep(800);
           continue;
         }
         break;
@@ -271,7 +255,7 @@ async function callOpenRouterResilient({
 }
 
 // -----------------------------------------------------------------------------
-// 3. Sticker, Greeting, Thanks, Stock, Banglish Price & Media Detection
+// 3. Sticker, Greeting, Thanks, Stock, Price & Media Detection
 // -----------------------------------------------------------------------------
 function isStickerAttachment(att) {
   if (!att || att.type !== 'image') return false;
@@ -304,11 +288,11 @@ function isPureThanksOrAck(text = '') {
 
 function isPriceQuestionV2(text = '') {
   const t = defaultNormalize(text);
-  return /\b(price|prise|priz|prize|pice|cost|how\s*much|rate|pp)\b|(?:^|\s)(?:দাম(?:টা|টি|ের)?|dam(?:ta)?|daam|koto)(?=$|\s|[?।!])|প্রাইস|মূল্য|কত\s*(?:টাকা|দাম)?|কতো\s*(?:টাকা|দাম)?|দাম\s*কত|দামটা|কততে|koto\s*(?:tk|taka)|dam\s*koto|price\s*koto|prise\s*koto/i.test(t);
+  return /\b(price|prise|priz|prize|pice|cost|how\s*much|rate|pp)\b|(?:^|\s)(?:দাম(?:টা|টি|ের)?|dam(?:ta)?|daam|koto)(?=$|\s|[?।!])|প্রাইস|মূল্য|কত\s*(?:টাকা|দাম)?|কতো\s*(?:টাকা|দাম)?|দাম\s*(?:কত|কি|কী)|দামটা|কততে|koto\s*(?:tk|taka)|dam\s*(?:koto|ki)|price\s*(?:koto|ki)|prise\s*koto/i.test(t);
 }
 
 function isGenericPriceQuestionV2(text = '') {
-  return isPriceQuestionV2(text) && /^(?:দাম|দাম কত|দামটা কত|কতো|কত|প্রাইস|প্রাইস কত|মূল্য|মূল্য কত|কত টাকা|কত দাম|price|prise|prize|price please|prise please|pp|price koto|prise koto|dam koto|koto|koto tk|koto taka|how much|how much is it|what is the price|aita price koto|eta price koto|eita koto|aita koto|এটার দাম কত|এইটার দাম কত)$/.test(defaultNormalize(text));
+  return isPriceQuestionV2(text) && /^(?:দাম|দাম কত|দাম কি|দাম কী|দামটা কত|কতো|কত|প্রাইস|প্রাইস কত|মূল্য|মূল্য কত|কত টাকা|কত দাম|price|prise|prize|price please|prise please|pp|price koto|prise koto|dam koto|dam ki|koto|koto tk|koto taka|how much|how much is it|what is the price|aita price koto|eta price koto|eita koto|aita koto|এটার দাম কত|এইটার দাম কত)$/.test(defaultNormalize(text));
 }
 
 function getPriceReplyV2(p) {
@@ -369,23 +353,18 @@ function isShortVisualReference(text = '') {
 }
 
 // -----------------------------------------------------------------------------
-// 4. Vision Catalog Payload, Salesman Nudge, 5-7 Min Follow-up & Offline Fallback
+// 4. Compact Vision Catalog Payload, Salesman Nudge, Follow-up & Fallback
 // -----------------------------------------------------------------------------
 function buildCatalogChoicesForAI(products = []) {
   return products.map(p => ({
     id: String(p.id),
     name: String(p.name || ''),
     category: String(p.category || ''),
-    brand: String(p.brand || ''),
-    model: String(p.model || ''),
     price: p.price ?? null,
     stockStatus: p.stockStatus || (p.inStock === true ? 'IN_STOCK' : 'UNKNOWN'),
-    aliases: Array.isArray(p.aliases) ? p.aliases.slice(0, 12) : [],
-    tags: Array.isArray(p.tags) ? p.tags.slice(0, 8) : [],
-    keywords: Array.isArray(p.keywords) ? p.keywords.slice(0, 12) : [],
-    specifications: Array.isArray(p.specifications) ? p.specifications.slice(0, 10) : [],
-    description: String(p.shortDescription || p.description || '').slice(0, 200),
-    features: Array.isArray(p.features) ? p.features.slice(0, 5) : []
+    keywords: Array.isArray(p.keywords) ? p.keywords.slice(0, 6) : [],
+    specifications: Array.isArray(p.specifications) ? p.specifications.slice(0, 6) : [],
+    description: String(p.shortDescription || p.description || '').slice(0, 140)
   }));
 }
 
@@ -438,7 +417,7 @@ function buildQuickFollowupMessage({ activeProduct = null, orderDraft = null } =
 }
 
 // -----------------------------------------------------------------------------
-// 5. Rapid Multi-Message Batcher
+// 5. Fast Multi-Message Batcher (< 1.5s latency)
 // -----------------------------------------------------------------------------
 function createMessageBatcher({ getDelayMs, onTyping, onFlush }) {
   const batches = new Map();
@@ -461,7 +440,7 @@ function createMessageBatcher({ getDelayMs, onTyping, onFlush }) {
       ? now
       : (batch.items.length === 1
         ? batch.firstAt + delayMs
-        : Math.min(batch.firstAt + delayMs + 2500, Math.max(batch.firstAt + delayMs, now + 1800)));
+        : Math.min(batch.firstAt + delayMs + 900, Math.max(batch.firstAt + delayMs, now + 600)));
 
     const waitMs = Math.max(0, targetAt - now);
     batch.timer = setTimeout(() => {
