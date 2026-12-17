@@ -4,7 +4,7 @@ const axios = require('axios');
 const crypto = require('crypto');
 
 // -----------------------------------------------------------------------------
-// Text & Formatting Utilities
+// Text, Bangla Phonetic & Fuzzy Utilities
 // -----------------------------------------------------------------------------
 function normalizeText(value = '') {
   return String(value ?? '').normalize('NFKC').toLowerCase()
@@ -13,10 +13,62 @@ function normalizeText(value = '') {
     .replace(/ডিলিভারি/g, 'ডেলিভারি');
 }
 
+function banglaSkeleton(value = '') {
+  return bnToEnDigits(normalizeText(value))
+    .replace(/ঞ্জ/g, 'নজ')
+    .replace(/ঙ্গ/g, 'নগ')
+    .replace(/ঞ্চ/g, 'নচ')
+    .replace(/ণ্ড/g, 'নড')
+    .replace(/ন্ত/g, 'নত')
+    .replace(/ন্ধ/g, 'নধ')
+    .replace(/ম্প/g, 'মপ')
+    .replace(/ম্ব/g, 'মব')
+    .replace(/অ্যা|এ্যা/g, 'এ')
+    .replace(/ঈ/g, 'ই').replace(/ঊ/g, 'উ')
+    .replace(/[শষ]/g, 'স')
+    .replace(/[ড়ঢ়]/g, 'র')
+    .replace(/য়/g, 'ই')
+    .replace(/ৎ/g, 'ত')
+    .replace(/[\u09be-\u09cd\u09bc\u0981-\u0983]/g, '')
+    .replace(/\s+/g, ' ').trim();
+}
+
+function editDistance(a = '', b = '') {
+  const m = a.length, n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  if (Math.abs(m - n) > 3) return Math.abs(m - n);
+  const dp = Array.from({ length: n + 1 }, (_, i) => i);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const tmp = dp[j];
+      dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+      prev = tmp;
+    }
+  }
+  return dp[n];
+}
+
+function tokenFuzzyMatches(token, targetWord) {
+  if (!token || !targetWord) return false;
+  if (token === targetWord) return true;
+  const skA = banglaSkeleton(token), skB = banglaSkeleton(targetWord);
+  if (skA.length >= 3 && skA === skB) return true;
+  if (token.length >= 4 && targetWord.length >= 4) {
+    const maxDist = token.length >= 6 ? 2 : 1;
+    if (editDistance(token, targetWord) <= maxDist) return true;
+    if (skA.length >= 4 && skB.length >= 4 && editDistance(skA, skB) <= 1) return true;
+  }
+  return false;
+}
+
 const STOPWORDS = new Set([
   'এর','এই','এটা','এটি','ওটা','ওই','সেই','কি','কী','কত','কতো','কেমন','কোন','কোনটা','কিভাবে','কীভাবে','হবে','হয়','হলে','আছে','নেই',
   'আমি','আমার','আমাকে','আপনি','আপনার','আপনাদের','দেন','দিন','দাও','করে','করুন','করেন','করব','করবো','জন্য','থেকে','সাথে','সঙ্গে',
   'আর','নাকি','যে','তো','টা','টি','গুলো','একটু','একটা','বলেন','বলুন','জানতে','চাই','ভাই','ভাইয়া','আপু','স্যার','প্লিজ','হ্যালো','হাই',
+  'লাইট','লাইটের','দাম','মূল্য','প্রাইস','price','prise','rate','koto','dam',
   'the','is','are','an','of','to','for','and','in','on','it','this','that','what','how','much','can','you','me','my','do','does','please','hi','hello','ok'
 ].map(normalizeText));
 
@@ -50,11 +102,13 @@ function scoreRecord(query, record, fields) {
     if (!value) continue;
     if (q.length >= 4 && value === q) score += 50;
     else if (q.length >= 4 && value.includes(q)) score += 20;
-    const words = new Set(value.split(' '));
+    const words = value.split(' ');
+    const wordSet = new Set(words);
     for (const token of tokens) {
       if (value === token) score += 12;
-      else if (words.has(token)) score += 8;
+      else if (wordSet.has(token)) score += 8;
       else if (token.length >= 3 && value.includes(token)) score += 4;
+      else if (words.some(w => tokenFuzzyMatches(token, w))) score += 6;
     }
   }
   return score;
@@ -129,16 +183,34 @@ function salvageStructuredFields(raw) {
 }
 
 // -----------------------------------------------------------------------------
-// Product Categories
+// Product Categories (Expanded Bangla Typos + Phonetic Matching)
 // -----------------------------------------------------------------------------
 const PRODUCT_CATEGORY_RULES = [
-  { key: 'angelwings', label: 'Angel Wings', pattern: /(?:angel\s*(?:s\s*)?wings?|angle\s*wings?|এঞ্জেল\s*উইংস?|এঙ্গেল\s*উইংস?|অ্যাঞ্জেল\s*উইংস?|এঞ্জেলউইং)/i },
-  { key: 'foglight', label: 'Fog Light', pattern: /(?:fog\s*(?:lights?|lamps?)|foglights?|foglamps?|ফগ\s*(?:লাইট|ল্যাম্প)|ফগলাইট)/i },
-  { key: 'headlight', label: 'Headlight', pattern: /(?:head\s*(?:lights?|lamps?)|headlights?|headlamps?|হেড\s*(?:লাইট|ল্যাম্প)|হেডলাইট)/i }
+  {
+    key: 'angelwings',
+    label: 'Angel Wings',
+    pattern: /(?:angel\s*(?:s\s*)?wings?|angle\s*wings?|wings?\s*light|eagle\s*light|dana\s*light|এঞ্জেল\s*উইংস?|এনেজল\s*উইংস?|এন্জেল\s*উইংস?|এনজেল\s*উইংস?|এঙ্গেল\s*উইংস?|অ্যাঞ্জেল\s*উইংস?|এঞ্জল\s*উইংস?|এঞ্জেলউইং|এনেজল|ডানা\s*লাইট|ঈগল\s*লাইট|ইগল\s*লাইট)/i
+  },
+  {
+    key: 'foglight',
+    label: 'Fog Light',
+    pattern: /(?:fog\s*(?:lights?|lamps?)|foglights?|foglamps?|ফগ\s*(?:লাইট|ল্যাম্প)|ফোগ\s*(?:লাইট|ল্যাম্প)|ফক\s*(?:লাইট|ল্যাম্প)|ফগলাইট|স্পট\s*লাইট|স্পটলাইট|spotlight|(?:5|৫|12|১২)\s*(?:lens|লেন্স))/i
+  },
+  {
+    key: 'headlight',
+    label: 'Headlight',
+    pattern: /(?:head\s*(?:lights?|lamps?)|headlights?|headlamps?|হেড\s*(?:লাইট|ল্যাম্প)|হ্যাড\s*লাইট|হেডলাইট|হেল্ডলাইট|\bh\s*4\b|এইচ\s*[৪4]|প্রজেক্টর\s*হেড|প্রজেকশন\s*(?:লাইট|হেড)|t9\s*h4)/i
+  }
 ];
 function detectCategoryKeys(text = '') {
   const t = normalizeText(text);
-  return PRODUCT_CATEGORY_RULES.filter(rule => rule.pattern.test(t)).map(rule => rule.key);
+  const keys = PRODUCT_CATEGORY_RULES.filter(rule => rule.pattern.test(t)).map(rule => rule.key);
+  if (keys.length) return keys;
+  const sk = banglaSkeleton(t);
+  if (/(?:এনজল|উইঙস|ডন লইট|ইগল লইট)/.test(sk)) return ['angelwings'];
+  if (/(?:ফগ লইট|সপটলইট|(?:5|12)\s*লনস)/.test(sk)) return ['foglight'];
+  if (/(?:হডলইট|হড লইট|পরজকটর|পরজকসন)/.test(sk)) return ['headlight'];
+  return [];
 }
 function getCategoryLabel(key) { return PRODUCT_CATEGORY_RULES.find(r => r.key === key)?.label || key; }
 function getExplicitProductCategoryIntent(text = '') { return detectCategoryKeys(text)[0] || null; }
@@ -196,10 +268,10 @@ function looksLikeQuestion(text = '') {
   if (/(?:^|\s)(?:কি|কী|কত|কেমন|কীভাবে|কিভাবে|কোথায়|কখন|কেন|কোন|কোনটা)(?:\s|$)/.test(t)) return true;
   return /মোট\s*বিল|বিল\s*কত|ডেলিভারি\s*চার্জ|দাম\s*কত|কত\s*টাকা|কত\s*হবে|\bprice\b|\bbill\b|delivery\s*charge|how\s*much|total\s*cost|পাওয়া\s*যাবে|হবে\s*কি|যাবে\s*কি|আছে\s*কি/i.test(t);
 }
-const BD_PLACES_BN = ['ঢাকা','গাজীপুর','নারায়ণগঞ্জ','নরসিংদী','মানিকগঞ্জ','মুন্সিগঞ্জ','মুন্সীগঞ্জ','কিশোরগঞ্জ','টাঙ্গাইল','ফরিদপুর','গোপালগঞ্জ','মাদারীপুর','শরীয়তপুর','রাজবাড়ী','চট্টগ্রাম','কক্সবাজার','কুমিল্লা','ব্রাহ্মণবাড়িয়া','চাঁদপুর','ফেনী','নোয়াখালী','লক্ষ্মীপুর','খাগড়াছড়ি','রাঙ্গামাটি','রাঙামাটি','বান্দরবান','রাজশাহী','নাটোর','নওগাঁ','চাঁপাইনবাবগঞ্জ','পাবনা','সিরাজগঞ্জ','বগুড়া','জয়পুরহাট','খুলনা','বাগেরহাট','সাতক্ষীরা','যশোর','ঝিনাইদহ','মাগুরা','নড়াইল','কুষ্টিয়া','চুয়াডাঙ্গা','মেহেরপুর','বরিশাল','ভোলা','পটুয়াখালী','পিরোজপুর','ঝালকাঠি','বরগুনা','সিলেট','মৌলভীবাজার','হবিগঞ্জ','সুনামগঞ্জ','রংপুর','দিনাজপুর','গাইবান্ধা','কুড়িগ্রাম','লালমনিরহাট','নীলফামারী','ঠাকুরগাঁও','পঞ্চগড়','ময়মনসিংহ','জামালপুর','নেত্রকোণা','শেরপুর'];
-const BD_PLACES_EN = ['dhaka','gazipur','narayanganj','narsingdi','tangail','chattogram','chittagong','sylhet','rajshahi','khulna','barisal','barishal','rangpur','mymensingh','comilla','cumilla','bogra','bogura','jessore','jashore','cox\'s bazar'];
+const BD_PLACES_BN = ['ঢাকা','গাজীপুর','নারায়ণগঞ্জ','নরসিংদী','মানিকগঞ্জ','মুন্সিগঞ্জ','মুন্সীগঞ্জ','কিশোরগঞ্জ','টাঙ্গাইল','ফরিদপুর','গোপালগঞ্জ','মাদারীপুর','শরীয়তপুর','রাজবাড়ী','চট্টগ্রাম','কক্সবাজার','কুমিল্লা','ব্রাহ্মণবাড়িয়া','চাঁদপুর','ফেনী','নোয়াখালী','লক্ষ্মীপুর','খাগড়াছড়ি','রাঙ্গামাটি','রাঙামাটি','বান্দরবান','রাজশাহী','নাটোর','নওগাঁ','চাঁপাইনবাবগঞ্জ','পাবনা','সিরাজগঞ্জ','বগুড়া','জয়পুরহাট','খুলনা','বাগেরহাট','সাতক্ষীরা','যশোর','ঝিনাইদহ','মাগুরা','নড়াইল','কুষ্টিয়া','চুয়াডাঙ্গা','মেহেরপুর','বরিশাল','ভোলা','পটুয়াখালী','পিরোজপুর','ঝালকাঠি','বরগুনা','সিলেট','মৌলভীবাজার','হবিগঞ্জ','সুনামগঞ্জ','রংপুর','দিনাজপুর','গাইবান্ধা','কুড়িগ্রাম','লালমনিরহাট','নীলফামারী','ঠাকুরগাঁও','পঞ্চগড়','ময়মনসিংহ','জামালপুর','নেত্রকোণা','শেরপুর','মিরপুর','উত্তরা','ধানমন্ডি','সাভার','টঙ্গী','আশুলিয়া','মোহাম্মদপুর','বাড্ডা','যাত্রাবাড়ী','গুলশান','বনানী','মতিঝিল','রামপুরা','খিলগাঁও','বসুন্ধরা','কেরানীগঞ্জ','ভবানীপুর','জয়দেবপুর','কোনাবাড়ি','শ্রীপুর','কালিয়াকৈর'];
+const BD_PLACES_EN = ['dhaka','gazipur','narayanganj','narsingdi','tangail','chattogram','chittagong','sylhet','rajshahi','khulna','barisal','barishal','rangpur','mymensingh','comilla','cumilla','bogra','bogura','jessore','jashore','cox\'s bazar','mirpur','uttara','dhanmondi','savar','tongi','ashulia','mohammadpur','badda','jatrabari','gulshan','banani','motijheel'];
 const BD_PLACE_RE = new RegExp(`${BD_PLACES_BN.join('|')}|\\b(?:${BD_PLACES_EN.join('|')})\\b`, 'i');
-const ADDRESS_LANDMARK_RE = /(উপজেলা|থানা|গ্রাম|রোড|\broad\b|বাসা|বাড়ি|বাড়ী|ওয়ার্ড|\bward\b|লেন|\blane\b|মহল্লা|বাজার|হাউজ|\bhouse\b|ব্লক|\bblock\b|সেক্টর|\bsector\b|পোস্ট\s*অফিস|ইউনিয়ন|\bunion\b|ডাকঘর|মোড়|পাড়া|সড়ক|এভিনিউ|\bavenue\b|ফ্ল্যাট|\bflat\b|এলাকা)/i;
+const ADDRESS_LANDMARK_RE = /(উপজেলা|থানা|গ্রাম|রোড|\broad\b|বাসা|বাড়ি|বাড়ী|ওয়ার্ড|\bward\b|লেন|\blane\b|মহল্লা|বাজার|হাউজ|\bhouse\b|ব্লক|\bblock\b|সেক্টর|\bsector\b|পোস্ট\s*অফিস|ইউনিয়ন|\bunion\b|ডাকঘর|মোড়|পাড়া|সড়ক|এভিনিউ|\bavenue\b|ফ্ল্যাট|\bflat\b|এলাকা|স্টেশন|চৌরাস্তা)/i;
 
 function cleanAddress(value) {
   return String(value || '').trim()
@@ -219,7 +291,7 @@ function extractAddress(text = '') {
   if (weak) return cleanAddress(weak[1]);
   const parts = t.split(/[,،\n]/).map(x => x.trim()).filter(Boolean);
   const hasPlace = BD_PLACE_RE.test(t), hasLandmark = ADDRESS_LANDMARK_RE.test(t);
-  if (t.length >= 10 && hasPlace && (hasLandmark || parts.length >= 2 || hadPhone)) return cleanAddress(t);
+  if (t.length >= 10 && hasPlace && (hasLandmark || parts.length >= 2 || hadPhone || /[0-9০-৯]/.test(t))) return cleanAddress(t);
   if (t.length >= 12 && hasLandmark && (parts.length >= 2 || /[0-9০-৯]/.test(t))) return cleanAddress(t);
   return null;
 }
@@ -227,9 +299,17 @@ function isBillingQuestion(text = '') {
   const t = normalizeText(bnToEnDigits(text));
   return /মোট|সর্বমোট|বিল(?:িং)?(?:\s|$)|invoice|\bbill\b|\btotal\b|grand total|সব মিলিয়ে|quantity|পরিমাণ|কত\s*পড়বে|টি\s*কিনলে|(?:\d+|এক|দুই|তিন|চার|পাঁচ)\s*(?:পিস|টা|টি|pcs|pieces)\s*(?:নিলে|কিনলে|লাগলে)|মিলাই|মিলিয়ে|মিলায়ে|(?:ডেলিভারি|কুরিয়ার)\s*(?:চার্জ|খরচ)?\s*(?:সহ|সাথে|যোগ|ধরে)|(?:সহ|সাথে)\s*(?:ডেলিভারি|কুরিয়ার)|delivery\s*(?:charge\s*)?(?:soho|shoho|include|included|including|with)/i.test(t);
 }
-function extractQuantity(text = '') {
+const WORD_NUMBERS = {
+  'এক': 1, 'একটা': 1, 'একটি': 1, 'one': 1, 'single': 1,
+  'দুই': 2, 'দুইটা': 2, 'দুইটি': 2, 'দুটি': 2, 'দুটো': 2, 'two': 2,
+  'তিন': 3, 'তিনটা': 3, 'তিনটি': 3, 'three': 3,
+  'চার': 4, 'চারটা': 4, 'চারটি': 4, 'four': 4,
+  'পাঁচ': 5, 'পাচ': 5, 'পাঁচটা': 5, 'পাঁচটি': 5, 'five': 5,
+  'ছয়': 6, 'ছয়টা': 6, 'six': 6
+};
+function extractQuantity(text = '', product = null) {
   const t = bnToEnDigits(String(text || '').normalize('NFKC'));
-  const unit = '(?:পিস|পিছ|টি|টা|খানা|জোড়া|জোড়|সেট|pcs?|pieces?|pairs?|sets?)(?![\\p{L}\\p{M}])';
+  const unit = '(?:পিস|পিছ|টি|টা|খানা|সেট|pcs?|pieces?|sets?)(?![\\p{L}\\p{M}])';
   const patterns = [
     new RegExp('(?:পরিমাণ|quantity|qty)\\s*[:=]?\\s*(\\d{1,3})(?!\\d)'.normalize('NFKC'), 'iu'),
     new RegExp(('(?<![\\d.,])(\\d{1,3})\\s*' + unit).normalize('NFKC'), 'iu')
@@ -238,12 +318,29 @@ function extractQuantity(text = '') {
     const m = t.match(re);
     if (m) { const n = Number(m[1]); if (Number.isInteger(n) && n >= 1 && n <= 999) return n; }
   }
+  const pairMatch = t.match(/(?<![\d.,])(\d{1,2})\s*(?:জোড়া|জোড়|pairs?)(?![\p{L}\p{M}])/iu);
+  if (pairMatch) {
+    const pairs = Number(pairMatch[1]);
+    if (Number.isInteger(pairs) && pairs >= 1 && pairs <= 50) {
+      const soldAsPair = product && /১\s*জোড়া|জোড়া|pair/i.test(`${product.name || ''} ${product.shortDescription || ''}`);
+      return soldAsPair ? pairs : pairs * 2;
+    }
+  }
+  const wordMatch = t.match(/(?:^|\s)(একটা|একটি|দুইটা|দুইটি|দুটি|দুটো|তিনটা|তিনটি|চারটা|চারটি|পাঁচটা|পাঁচটি|ছয়টা|one|two|three|four|five|six|single)(?=$|\s|[.,!?।])|(?:^|\s)(এক|দুই|তিন|চার|পাঁচ|পাচ|ছয়)\s*(?:পিস|পিছ|টি|টা|খানা|সেট|জোড়া)/iu);
+  if (wordMatch) {
+    const w = (wordMatch[1] || wordMatch[2] || '').toLowerCase();
+    if (/জোড়া/.test(wordMatch[0]) && WORD_NUMBERS[w]) {
+      const soldAsPair = product && /১\s*জোড়া|জোড়া|pair/i.test(`${product.name || ''} ${product.shortDescription || ''}`);
+      return soldAsPair ? WORD_NUMBERS[w] : WORD_NUMBERS[w] * 2;
+    }
+    if (WORD_NUMBERS[w]) return WORD_NUMBERS[w];
+  }
   return null;
 }
 function getDeliveryFee(addressOrText = '') {
   const t = normalizeText(addressOrText);
   if (!t) return null;
-  if (/গাজীপুর|gazipur/.test(t)) return 50;
+  if (/গাজীপুর|gazipur|ভবানীপুর|জয়দেবপুর|টঙ্গী|কোনাবাড়ি|শ্রীপুর|কালিয়াকৈর/.test(t)) return 50;
   return 100;
 }
 function shortProductName(p) {
@@ -270,7 +367,7 @@ function buildSmartBillReply(product, quantity, deliveryFee, opts = {}) {
 }
 
 // -----------------------------------------------------------------------------
-// Vehicle Fitment Database & Matching
+// Vehicle Fitment Database & Matching (Includes TATA EX2 / Pickups)
 // -----------------------------------------------------------------------------
 const VEHICLE_FITMENT_DATA = String.raw`BAJAJ~Pulsar 150 (Single Disc / Twin-Dual Disc / Neon / SD / 2021 / 2023)~Pulsar 150;Bajaj Pulsar 150;Pulsar 150 SD;Pulsar 150 Neon;Pulsar 150 Single Disc;Pulsar 150 Twin Disc;Pulsar 150 Dual Disc;Pulsar 150 2021;Pulsar 150 2023;পালসার 150~2001-2026~149 CC~H4 / HS1~Direct Plug-and-Play (DC Conversion Required)~আপনার Pulsar 150-টি কি V1 (পুরোনো), Single Disc, Twin (Dual) Disc নাকি ২০২১/২০২৩ মডেল? সঠিক ভার্সনটা জানালে আরও নিশ্চিত হয়ে বলতে পারব~\b(?:v1|single|twin|dual|neon|sd|2021|2023)\b
 BAJAJ~Pulsar 125 / Pulsar NS125~Pulsar 125;Pulsar NS125;NS 125;পালসার 125~2019-2026~124.4 CC~H4 / HS1~Direct Plug-and-Play
@@ -354,6 +451,7 @@ HYUNDAI~Grand i10 / i10~Hyundai Grand i10;Grand i10;Hyundai i10;i10~2008-2020~10
 HYUNDAI~Eon~Hyundai Eon;Eon~2012-2019~800-1000 CC~H4 Halogen~Direct Fit
 NISSAN~Sunny / Sun FB15~Nissan Sunny;Sunny FB15;Nissan Sun FB15;Sun FB15~1998-2004~1300-1500 CC~H4 Halogen~Direct Fit
 NISSAN~AD Van / NV150 AD~Nissan AD Van;AD Van;Nissan NV150 AD;NV150 AD~2006-2021~1200-1500 CC~H4 Halogen~Direct Plug-and-Play
+TATA~Ace EX2 / Super Ace / Intra Pickup~Tata Ex2;Tata Ace Ex2;Ace Ex2;Tata Ace;Super Ace Ex2;Tata Ex2 Pickup;টাটা Ex2;টাটা এক্স২;টাটা পিকআপ;Ex2 পিকআপ~2010-2026~700-1400 CC (12V)~H4 Halogen~Direct Plug-and-Play
 BAJAJ~Pulsar 150 V1 (Dual Disc / Single Disc)~Pulsar 150 V1;Bajaj Pulsar 150 V1;Pulsar V1;Pulsar 150 V1 Dual Disc;Pulsar 150 V1 Twin Disc;Pulsar 150 V1 Single Disc;Pulsar V1 Dual Disc;Pulsar V1 Single Disc;পালসার 150 V1;পালসার V1~~149 CC~H4 / HS1~Direct Plug-and-Play (DC Conversion Required)~~
 HERO~Hero Honda Hunk (2010 Model)~Hero Honda Hunk;Hero Honda Hunk 2010;Hero Honda Hunk 2010 Model;Honda Hunk;Hunk 2010;Hunk 2010 Model;হিরো হোন্ডা হাঙ্ক;হিরো হোন্ডা হান্ক~2010~149.2 CC~H4~Direct Plug-and-Play~~
 HERO~Hero Splendor iSmart 110 (i3S)~Hero Splendor iSmart 110;Splendor iSmart 110;Hero Splendor iSmart;Splendor iSmart;Hero iSmart 110;iSmart 110;Splendor i3S;Hero Splendor i3S;Splendor iSmart i3S;Splendor iSmart 110 i3S;হিরো স্প্লেন্ডার আইস্মার্ট;স্প্লেন্ডার আইস্মার্ট~2004-2026~97.2-109.1 CC~HS1 / H4~Direct Fit (DC Conversion Required)~~`.trim().split(/\r?\n/).map((line, index) => {
@@ -385,7 +483,7 @@ function vehicleVariantSpecified(row, text) {
   if (!row || !row.specificRe) return true;
   return row.specificRe.test(normalizeText(bnToEnDigits(String(text || ''))));
 }
-const VEHICLE_FITMENT_HANDOFF_REPLY = 'আমাদের দেওয়া তালিকায় আপনার বাইক/গাড়ির নির্দিষ্ট মডেলটি নিশ্চিতভাবে মেলেনি। সঠিক ফিটমেন্ট নিশ্চিত করতে আমাদের প্রতিনিধি সাহায্য করবে।';
+const VEHICLE_FITMENT_HANDOFF_REPLY = 'আমাদের H4 LED মিনি প্রজেক্টর হেডলাইটটি যেকোনো 12V–24V বাইক, প্রাইভেটকার বা পিকআপে লাগানো যাবে—যদি গাড়িতে H4 ৩-পিন সকেট থাকে এবং হেডলাইট হাউজিংয়ের ভেতরে ৩৭–৪৭ মিমি জায়গা থাকে (আর AC সিস্টেম হলে DC করে নিতে হবে)।';
 function describeVehicle(row, year) {
   const extra = year ? `${year} মডেল` : [row.years, row.cc].filter(Boolean).join(', ');
   return `${row.brand} ${row.model}${extra ? ` (${extra})` : ''}`;
@@ -398,19 +496,20 @@ function buildVehicleFitmentReply(row, year) {
     const connection = /Direct Plug-and-Play/i.test(row.fitment) ? 'কনভার্সনের পরে Direct Plug-and-Play' : 'Direct Fit';
     return `✅ আপনার ${name}-এর জন্য আমাদের তালিকা অনুযায়ী ${socket ? socket + '; ' : ''}${connection}।\n⚠️ শুধু একটি বিষয়: হেডলাইট লাগানোর আগে বাইকের AC supply-কে DC-তে convert করতে হবে।`;
   }
-  if (/Direct Plug-and-Play/i.test(row.fitment)) return `✅ দারুণ! আপনার ${name}-এ আমাদের হেডলাইট সরাসরি ফিট হবে (${socket ? socket + ', ' : ''}fitment: Direct Plug-and-Play) 😊`;
+  if (/Direct Plug-and-Play/i.test(row.fitment)) return `✅ দারুণ! আপনার ${name}-এ আমাদের H4 হেডলাইট সরাসরি ফিট হবে (${socket ? socket + ', ' : ''}fitment: Direct Plug-and-Play; কোনো তার কাটা লাগবে না) 😊`;
   return `আপনার ${name} সম্পর্কে আমাদের তালিকায় ${socket ? socket + ' এবং ' : ''}fitment: ${row.fitment} উল্লেখ আছে।`;
 }
-function isVehicleHeadlightFitmentInquiry(currentText = '', recentContext = '') {
+function isVehicleHeadlightFitmentInquiry(currentText = '', recentContext = '', activeCategory = null) {
+  if (activeCategory && activeCategory !== 'headlight') return false;
   const current = String(currentText || '').normalize('NFKC').trim();
   const context = `${String(recentContext || '').normalize('NFKC')}\n${current}`;
-  const asksFitOrMatch = /(?:fit(?:s|ment)?|ফিট(?:িং)?|compatible|compatibility|will\s+it\s+fit|does\s+it\s+fit|match(?:es|ing)?|ম্যাচ|মিলবে|মিলে\s*কি|মিলবে\s*কি|হবে\s*কি|ফিট\s*হবে|লাগবে\s*কি|সাপোর্ট\s*করবে|support\s*(?:it|my)|কাজ\s*করবে\s*কি)/i.test(current);
-  const genericFitmentFollowup = /(?:এটা|এটি|ওটা|ওইটা|এইটা|সেটা|লাইটটা|হেডলাইটটা)\s*(?:(?:কি|কী)\s*)?(?:হবে|লাগবে|ফিট\s*হবে|মিলবে)|(?:ফিট\s*হবে|হবে\s*কি|লাগবে\s*কি|মিলবে\s*কি)/i.test(current)
+  const asksFitOrMatch = /(?:fit(?:s|ment)?|ফিট(?:িং)?|compatible|compatibility|will\s+it\s+fit|does\s+it\s+fit|match(?:es|ing)?|ম্যাচ|মিলবে|মিলে\s*কি|মিলবে\s*কি|হবে\s*কি|ফিট\s*হবে|লাগবে\s*কি|লাগানো\s*(?:যাবে|যায়|হবে)|বসবে|বসানো\s*যাবে|সেট\s*(?:হবে|করা\s*যাবে)|চলবে\s*(?:কি|না)|সাপোর্ট\s*(?:করবে|করে)|support\s*(?:it|my)|কাজ\s*করবে\s*কি|ব্যবহার\s*করা\s*যাবে)/i.test(current);
+  const genericFitmentFollowup = /(?:এটা|এটি|ওটা|ওইটা|এইটা|সেটা|লাইটটা|হেডলাইটটা)\s*(?:(?:কি|কী)\s*)?(?:হবে|লাগবে|ফিট\s*হবে|মিলবে|লাগানো\s*যাবে)|(?:ফিট\s*হবে|হবে\s*কি|লাগবে\s*কি|মিলবে\s*কি|লাগানো\s*যাবে)/i.test(current)
     && !/(?:দাম|মূল্য|price|কত\s*টাকা|খরচ|বিল|bill|delivery|ডেলিভারি|quantity|পরিমাণ)/i.test(current);
   const mentionsPlugOrSocket = /(?:plug|প্লাগ|socket|সকেট|h\s*-?\s*4|hs\s*-?\s*1|3\s*-?\s*pin|৩\s*পিন|তিন\s*পিন)/i.test(current);
-  const asksPlugMatch = mentionsPlugOrSocket && /(?:মিলবে|মিলে|ম্যাচ|match|fit|ফিট|হবে|লাগবে|সাপোর্ট|support|compatible)/i.test(current);
-  const vehicleMentioned = /(?:বাইক|মোটরসাইকেল|bike|motorcycle|motorbike|গাড়ি|কার|\bcar\b|cng|সিএনজি|বাস|\bbus\b|ট্রাক|truck|ভ্যান|\bvan\b|পিকআপ|pickup|যানবাহন|vehicle|মডেল|\bmodel\b|discover|ডিসকভার|pulsar|পালসার|apache|অ্যাপাচি|yamaha|bajaj|\btvs\b|hero|honda|suzuki|gixxer|splendor|fz\s*\d*|r15|corolla|allion|premio|hiace|civic|alto|wagon\s*r|swift|nissan|toyota|mahindra|\btata\b|mitsubishi)/i.test(context);
-  const headlightContext = /(?:হেড\s*লাইট|হেডলাইট|head\s*light|headlight|headlamp|head\s*lamp|বাল্ব|bulb|projector|প্রজেক্টর|plug|প্লাগ|socket|সকেট|h\s*-?\s*4|hs\s*-?\s*1|3\s*-?\s*pin|৩\s*পিন|তিন\s*পিন)/i.test(context);
+  const asksPlugMatch = mentionsPlugOrSocket && /(?:মিলবে|মিলে|ম্যাচ|match|fit|ফিট|হবে|লাগবে|সাপোর্ট|support|compatible|লাগানো)/i.test(current);
+  const vehicleMentioned = /(?:বাইক|মোটরসাইকেল|bike|motorcycle|motorbike|গাড়ি|কার|\bcar\b|cng|সিএনজি|বাস|\bbus\b|ট্রাক|truck|ভ্যান|\bvan\b|পিকআপ|pickup|যানবাহন|vehicle|মডেল|\bmodel\b|discover|ডিসকভার|pulsar|পালসার|apache|অ্যাপাচি|yamaha|bajaj|\btvs\b|hero|honda|suzuki|gixxer|splendor|fz\s*\d*|r15|corolla|allion|premio|hiace|civic|alto|wagon\s*r|swift|nissan|toyota|mahindra|\btata\b|টাটা|ex2|ace|mitsubishi)/i.test(context);
+  const headlightContext = /(?:হেড\s*লাইট|হেডলাইট|head\s*light|headlight|headlamp|head\s*lamp|বাল্ব|bulb|projector|প্রজেক্টর|প্রজেকশন|plug|প্লাগ|socket|সকেট|h\s*-?\s*4|hs\s*-?\s*1|3\s*-?\s*pin|৩\s*পিন|তিন\s*পিন)/i.test(context);
   const knownModelInContext = Boolean(findVehicleCompatibility(current) || findVehicleCompatibility(context));
   return (vehicleMentioned || knownModelInContext) && (headlightContext || knownModelInContext) && (asksFitOrMatch || asksPlugMatch || genericFitmentFollowup);
 }
@@ -443,7 +542,7 @@ function vehicleYearInRange(row, year) {
 }
 function buildVehicleYearReply(row, year) {
   if (vehicleYearInRange(row, year) === false) {
-    return `${VEHICLE_FITMENT_HANDOFF_REPLY}\nআমাদের তালিকায় ${row.brand} ${row.model}-এর জন্য ${row.years} সালের তথ্য আছে; আপনার ${year} সালের মডেলটি তার বাইরে।`;
+    return `${VEHICLE_FITMENT_HANDOFF_REPLY}\nআমাদের তালিকায় ${row.brand} ${row.model}-এর জন্য ${row.years} সালের তথ্য আছে; আপনার ${year} সালের মডেলটি তার বাইরে—তাই সকেটের ছবি পাঠালে নিশ্চিত করে বলে দেব।`;
   }
   return buildVehicleFitmentReply(row, year);
 }
@@ -456,29 +555,28 @@ function productFacts(p) {
   const lines = [];
   if (Array.isArray(p?.specifications) && p.specifications.length) {
     lines.push('স্পেসিফিকেশন:');
-    for (const s of p.specifications.slice(0, 25)) {
+    for (const s of p.specifications.slice(0, 15)) {
       const text = (s && typeof s === 'object') ? Object.entries(s).map(([k, v]) => `${k}: ${v}`).join(', ') : String(s ?? '').trim();
       if (text) lines.push(`- ${text}`);
     }
   }
   if (p?.shortDescription && p?.description && String(p.description).trim() !== String(p.shortDescription).trim()) {
-    lines.push(`বিস্তারিত বিবরণ: ${String(p.description).replace(/\s+/g, ' ').trim().slice(0, 600)}`);
+    lines.push(`বিস্তারিত বিবরণ: ${String(p.description).replace(/\s+/g, ' ').trim().slice(0, 350)}`);
   }
   for (const [k, v] of Object.entries(p || {})) {
     if (FACT_SKIP.has(k) || k === 'specifications' || v === null || v === undefined || v === '' || typeof v === 'object') continue;
     lines.push(`${k}: ${v}`);
   }
-  return lines.slice(0, 45).join('\n') || 'অতিরিক্ত স্পেসিফিকেশন ক্যাটালগে নেই';
+  return lines.slice(0, 25).join('\n') || 'অতিরিক্ত স্পেসিফিকেশন ক্যাটালগে নেই';
 }
 const SALES_AND_QUALITY_RULES = `
-৯) বিক্রয়ের আচরণ: প্রশ্নের উত্তর দেওয়ার পর গ্রাহক আগ্রহী মনে হলে একটি ছোট পরবর্তী ধাপ বলুন (যেমন ওয়েবসাইটে অর্ডার করতে পারা)। ক্যাটালগে নেই এমন পণ্য সাজেস্ট করবেন না। ভিডিও বা ছবি দেখতে চান কি না—এমন প্রশ্ন কখনো করবেন না।
-১৪) বর্তমান পণ্য: মেমোরিতে 'বর্তমান আলোচনার পণ্য' যেটি আছে, শুধু সেই পণ্যের তথ্য দেবেন।
+৯) বিক্রয়ের আচরণ: প্রশ্নের উত্তর দেওয়ার পর গ্রাহক আগ্রহী মনে হলে একটি ছোট পরবর্তী ধাপ বলুন (ইনবক্সে ঠিকানা ও মোবাইল নম্বর পাঠিয়ে অর্ডার করা)। ক্যাটালগে নেই এমন পণ্য সাজেস্ট করবেন না।
 ১০) আপত্তি মোকাবিলা: দাম বেশি মনে হলে দামের সাথে সুবিধা ও ওয়ারেন্টি উল্লেখ করুন; ক্যাটালগের বাইরে কোনো ছাড় বানাবেন না।
 ১১) মেজাজ: গ্রাহক বিরক্ত বা রাগী হলে ছোট, শান্ত ও ক্ষমাপ্রার্থী ভাষায় উত্তর দিন।
 ১২) নিশ্চয়তা: ক্যাটালগ বা FAQ-এ না থাকা তথ্য অনুমান করবেন না।
 ১৩) উত্তরের গঠন: প্রথমে সরাসরি উত্তর, তারপর প্রয়োজনে একটি পরিষ্কার পরবর্তী পদক্ষেপ।
-১৫) একক-পণ্য নিয়ম: গ্রাহক যে পণ্য সম্পর্কে জিজ্ঞেস করছেন শুধু সেই পণ্যের দাম/তথ্য দেবেন।
-১৬) সাধারণ টেক্সট: Messenger-এ Markdown দেখায় না; ** বা # ব্যবহার করবেন না।`;
+১৪) একক-পণ্য ও বর্তমান পণ্য: গ্রাহক যে পণ্য সম্পর্কে জিজ্ঞেস করছেন শুধু সেই পণ্যের দাম/তথ্য দেবেন।
+১৫) সাধারণ টেক্সট: Messenger-এ Markdown দেখায় না; ** বা # ব্যবহার করবেন না।`;
 
 // -----------------------------------------------------------------------------
 // Voice Transcription
@@ -613,7 +711,7 @@ function buildAdminChatHelp(oneOffPauseMs) {
 }
 
 module.exports = {
-  normalizeText, STOPWORDS, tokenize, bnToEnDigits, toBnDigitsSafe, simpleReply, limitToFiveLines, trimToSentence,
+  normalizeText, banglaSkeleton, editDistance, tokenFuzzyMatches, STOPWORDS, tokenize, bnToEnDigits, toBnDigitsSafe, simpleReply, limitToFiveLines, trimToSentence,
   scoreRecord, extractUrls, isFacebookLink, splitForMessenger, stripMessengerMarkdown, normalizeMessengerLinks,
   extractStructuredObject, salvageStructuredFields,
   PRODUCT_CATEGORY_RULES, detectCategoryKeys, getCategoryLabel, getExplicitProductCategoryIntent, getProductCategoryKey,
