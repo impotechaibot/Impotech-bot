@@ -260,7 +260,7 @@ module.exports = function initRoutesAndCatalog(app, ctx) {
   async function ensureMessengerWebhookSubscriptions() {
     if (!config.PAGE_ACCESS_TOKEN) return { success: false, skipped: true, reason: 'PAGE_ACCESS_TOKEN missing' };
     const base = `https://graph.facebook.com/${config.GRAPH_API_VERSION}/me/subscribed_apps`;
-    const required = ['messages', 'message_echoes', 'messaging_postbacks', 'message_deliveries', 'message_reads'];
+    const required = ['messages', 'message_echoes', 'messaging_postbacks', 'messaging_referrals', 'message_deliveries', 'message_reads'];
     try {
       let existing = [];
       try {
@@ -278,6 +278,13 @@ module.exports = function initRoutesAndCatalog(app, ctx) {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 15000
       });
       const ok = result.data?.success === true;
+      if (ok && !fields.includes('feed')) {
+        try {
+          const feedBody = new URLSearchParams({ subscribed_fields: [...fields, 'feed'].join(',') });
+          feedBody.set('access_token', config.PAGE_ACCESS_TOKEN);
+          await axios.post(base, feedBody.toString(), { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 10000 });
+        } catch (_) {}
+      }
       return { success: ok, fields, response: result.data };
     } catch (err) {
       const detail = err.response?.data?.error?.message || err.message;
@@ -482,9 +489,22 @@ module.exports = function initRoutesAndCatalog(app, ctx) {
   app.get('/api/orders/:orderId', (req, res) => { const o = ctx.getDb().orders.find(x => String(x.id) === String(req.params.orderId)); if (!o) return res.status(404).json({ success: false, message: 'Order not found' }); res.json({ success: true, order: o }); });
   app.put('/api/orders/:orderId', (req, res) => { const db = ctx.getDb(), i = db.orders.findIndex(x => String(x.id) === String(req.params.orderId)); if (i < 0) return res.status(404).json({ success: false, message: 'Order not found' }); const old = db.orders[i]; db.orders[i] = { ...old, ...req.body, id: old.id, updatedAt: new Date().toISOString() }; ctx.saveStorage(); if (ctx.customerHasOrder(old.senderId || old.customerId)) ctx.cancelFollowup(old.senderId || old.customerId); res.json({ success: true, order: db.orders[i] }); });
   app.delete('/api/orders/:orderId', (req, res) => { const db = ctx.getDb(), i = db.orders.findIndex(x => String(x.id) === String(req.params.orderId)); if (i < 0) return res.status(404).json({ success: false, message: 'Order not found' }); const o = db.orders.splice(i, 1)[0]; ctx.saveStorage(); res.json({ success: true, deleted: o.id }); });
-  app.post('/api/customers/:senderId/send', async (req, res) => { const text = String(req.body?.text || '').trim(); if (!text) return res.status(400).json({ success: false, message: 'Text required' }); const sent = await ctx.sendFacebookMessage(req.params.senderId, text, { metadata: config.ADMIN_ECHO_METADATA }); if (!sent) return res.status(500).json({ success: false, message: 'Message sending failed' }); res.json({ success: true, message: 'Message sent' }); });
 
-  // Health & v7 APIs
+  // Direct Admin Send -> Automatically enables Human Takeover for this customer
+  app.post('/api/customers/:senderId/send', async (req, res) => {
+    const text = String(req.body?.text || '').trim();
+    if (!text) return res.status(400).json({ success: false, message: 'Text required' });
+    const enableTakeover = req.body?.enableTakeover !== false;
+    if (enableTakeover) {
+      const pauseOpts = config.HUMAN_REPLY_PAUSE_MS > 0 ? { expiresInMs: config.HUMAN_REPLY_PAUSE_MS } : {};
+      await ctx.setTakeoverState(req.params.senderId, true, 'Admin sent direct message', pauseOpts);
+    }
+    const sent = await ctx.sendFacebookMessage(req.params.senderId, text, { metadata: config.ADMIN_ECHO_METADATA, skipQuickFollowup: true });
+    if (!sent) return res.status(500).json({ success: false, message: 'Message sending failed' });
+    res.json({ success: true, takeover: enableTakeover || ctx.getTakeoverState(req.params.senderId), message: 'Message sent' });
+  });
+
+  // Health & Status APIs
   app.get('/health', (req, res) => res.status(200).json({ success: true, status: 'ok', storage: ctx.getPool() ? 'postgresql' : 'memory-only' }));
   app.get('/api/health', (req, res) => res.status(200).json({ success: true, status: 'LIVE_PRODUCTION', storage: ctx.getPool() ? 'postgresql' : 'memory-only', isGlobalPaused: !!ctx.getDb().isGlobalPaused }));
   app.get('/api/status', (req, res) => {
@@ -498,7 +518,7 @@ module.exports = function initRoutesAndCatalog(app, ctx) {
       replyDelayMs: config.REPLY_DELAY_MS, globalBotPaused: !!db.isGlobalPaused, helpline: config.HELPLINE, whatsapp: config.WHATSAPP_NUMBER,
       aiModel: config.TEXT_MODEL, voiceModel: config.VOICE_MODEL, vehicleFitmentEntries: config.VEHICLE_FITMENT_DATA.length,
       salesQuestions: config.SALES_QUESTIONS_ENABLED,
-      chatControl: { adminPsidsConfigured: config.ADMIN_PSIDS.size, adminsRegisteredByLogin: (db.settings?.adminPsids || []).length, passcodeLoginEnabled: Boolean(config.ADMIN_CHAT_PASSCODE), oneOffPauseMinutes: Math.round(config.ONE_OFF_PAUSE_MS / 60000), requiredPageWebhookFields: ['messages', 'message_echoes'], ...config.chatControlStats },
+      chatControl: { adminPsidsConfigured: config.ADMIN_PSIDS.size, adminsRegisteredByLogin: (db.settings?.adminPsids || []).length, passcodeLoginEnabled: Boolean(config.ADMIN_CHAT_PASSCODE), oneOffPauseMinutes: Math.round(config.ONE_OFF_PAUSE_MS / 60000), requiredPageWebhookFields: ['messages', 'message_echoes', 'messaging_referrals', 'feed'], ...config.chatControlStats },
       historyLimit: config.HISTORY_LIMIT, memoryRetentionDays: config.MEMORY_RETENTION_DAYS,
       customers: Object.keys(db.customers).length, messages: db.messages.length, orders: db.orders.length,
       customerMemories: Object.keys(db.customerMemory).length, pendingFollowups: Object.values(db.scheduledFollowups).filter(x => x && x.status === 'PENDING').length,
