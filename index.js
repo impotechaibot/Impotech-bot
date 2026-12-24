@@ -1649,4 +1649,3 @@ setInterval(() => {
 }, FOLLOWUP_CHECK_INTERVAL_MS).unref();
 process.on('SIGTERM', async () => { try { await persistChain; if (pool) await pool.end(); } finally { process.exit(0); } });
 process.on('SIGINT', async () => { try { await persistChain; if (pool) await pool.end(); } finally { process.exit(0); } });
-``
