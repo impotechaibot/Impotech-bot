@@ -268,20 +268,21 @@ function extractAngelWingsColor(text = '') {
 function isUniversal12VFitmentQuestion(text = '', activeCategory = null) {
   if (!['foglight', 'angelwings'].includes(activeCategory)) return false;
   const t = normalizeText(text);
-  if (/(?:দাম|মূল্য|price|কত\s*টাকা|বিল|bill|delivery|ডেলিভারি)/i.test(t)) return false;
-  return /(?:ফিট|ফিটিং|লাগবে|লাগানো\s*যাবে|লাগাতে\s*পারব|চলবে|সাপোর্ট|সেট\s*হবে|বসবে|সব\s*(?:বাইক|গাড়ি|গাড়িতে)|১২\s*ভোল্ট|12\s*v|fit|universal|support|compatible)/i.test(t);
+  if (/(?:দাম|মূল্য|price|কত\s*টাকা|কতো|বিল|bill|delivery|ডেলিভারি)/i.test(t)) return false;
+  return /(?:ফিট|ফিটিং|লাগবে|লাগানো\s*যাবে|লাগাতে\s*পারব|চলবে|সাপোর্ট|সেট\s*হবে|বসবে|সব\s*(?:বাইক|গাড়ি|গাড়িতে)|১২\s*ভোল্ট|12\s*v|fit|universal|support|compatible|হবে\s*কি|হবে\s*না|যাবে\s*কি)/i.test(t)
+    || Boolean(activeCategory === 'angelwings' && extractVehicleTypePreference(t));
 }
 
 function buildUniversal12VFitmentReply(activeCategory, customerState = {}) {
   if (activeCategory === 'angelwings') {
     const colorQ = customerState?.preferredColor
-      ? ''
-      : '\nএতে সাদা, লাল ও নীল—এই ৩টি কালার আছে। আপনার বাইকের সাথে মিলিয়ে কোন কালারটি নিতে চাচ্ছেন?';
-    return `জ্বি ভাই, এঞ্জেল উইংস লাইটটি ইউনিভার্সাল স্টাইল (৯V–৪৫V DC, মাত্র ৩W)—বাইক, স্কুটার, সিএনজি, অটো রিকশা বা ভ্যান যেখানেই ১২V ডিসি সাপ্লাই দিতে পারবেন সব জায়গাতেই সাপোর্ট করবে ও ব্যাটারিতে কোনো চাপ পড়বে না।${colorQ}`;
+      ? `\nআপনার পছন্দের ${customerState.preferredColor} কালারটি স্টকে আছে (দাম ৬৫০ টাকা, ডেলিভারি গাজীপুরে ৫০ টাকা ও সারাদেশে ১০০ টাকা)।`
+      : '\nদাম ৬৫০ টাকা (১ জোড়া), ডেলিভারি চার্জ গাজীপুরে ৫০ টাকা (মোট ৭০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৭৫০ টাকা)। এতে সাদা, লাল ও নীল—এই ৩টি কালার আছে। আপনার বাইকের সাথে মিলিয়ে কোন কালারটি নিতে চাচ্ছেন?';
+    return `জ্বি ভাই, এঞ্জেল উইংস লাইটটি সম্পূর্ণ ইউনিভার্সাল (৯V–৪৫V DC, মাত্র ৩W)—বাইকের মডেল যাই হোক, সব মোটরসাইকেল, স্কুটার, ই-বাইক, সিএনজি ও অটোতে (১২V ডিসি সাপ্লাই) সহজেই ফিট হয় এবং ব্যাটারিতে কোনো চাপ পড়ে না।${colorQ}`;
   }
   const vehQ = customerState?.vehicleCategory
     ? ''
-    : '\nআপনি এটি কিসের জন্য নিতে চাচ্ছেন—বাইক/ছোট গাড়ি নাকি কার/পিকআপ/বড় গাড়ি? জানালে ৫ লেন্স নাকি ১২ লেন্স সবচেয়ে ভালো হবে বলে দেব।';
+    : '\nআপনি এটি কিসের জন্য নিতে চাচ্ছেন—বাইক/ছোট গাড়ি নাকি কার/পিকআপ/বড় গাড়ি? জানালে ৫ লেন্স (৪৫০ টাকা) নাকি ১২ লেন্স (৭৫০ টাকা) সবচেয়ে ভালো হবে বলে দেব।';
   return `জ্বি ভাই, আমাদের ফগ লাইটগুলো ইউনিভার্সাল (১২V–৮০V DC)—বাইক, স্কুটার, সিএনজি, অটো রিকশা, ভ্যান, কার বা পিকআপ যেখানেই ১২V ডিসি সাপ্লাই আছে সব গাড়িতেই সহজে ফিট হয়।${vehQ}`;
 }
 
@@ -302,7 +303,7 @@ function isExplicitOrderIntent(text = '') {
   if (/(?:করব|করবো|কিনব|কিনবো|নেব|নিব|নিতে)\s*না|অর্ডার\s*(?:করব|করবো)?\s*না|not\s+(?:buy|order)|don't\s+(?:buy|order)|do not\s+(?:buy|order)/i.test(t)) return false;
   if (/কিভাবে|কীভাবে|কোথায়|কোথা\s*থেকে|how\s+(?:to|can|do)|where\s+(?:can|to|do)/i.test(t) && !/(?:করতে\s*চাই|করে\s*দিন|কনফার্ম|পাঠিয়ে\s*দিন)/i.test(t)) return false;
   if (!EXPLICIT_ORDER_WORD_RE.test(t)) {
-    if (VEHICLE_TYPE_RESPONSE_RE.test(t) || COLOR_ONLY_RESPONSE_RE.test(t) || looksLikeQuestion(t)) return false;
+    if (VEHICLE_TYPE_RESPONSE_RE.test(t) || COLOR_ONLY_RESPONSE_RE.test(t) || looksLikeQuestion(t) || BD_PLACE_RE.test(t)) return false;
   }
   return BANGLISH_ORDER_RE.test(t) || /\b(i want to order|place my order|order this|i will buy|i want to buy|confirm my order|i want this|send it to me)\b|অর্ডার\s*করতে\s*চাই|অর্ডার\s*করব|অর্ডার\s*করবো|অর্ডার\s*দিন|পাঠিয়ে\s*দিন|অর্ডার\s*করে\s*দিন|অর্ডার\s*দিতে\s*চাই|অর্ডার\s*কনফার্ম|কিনতে\s*চাই|কিনব|কিনবো|নিতে\s*চাই|নিব|নেব|কিনে\s*নেব|কিনে\s*নিব/i.test(t);
 }
@@ -331,10 +332,10 @@ function stripPhones(text = '') {
 function looksLikeQuestion(text = '') {
   const t = normalizeText(text);
   if (/[?？]/.test(String(text))) return true;
-  if (/(?:^|\s)(?:কি|কী|কত|কেমন|কীভাবে|কিভাবে|কোথায়|কখন|কেন|কোন|কোনটা)(?:\s|$)/.test(t)) return true;
-  return /মোট\s*বিল|বিল\s*কত|ডেলিভারি\s*চার্জ|দাম\s*কত|কত\s*টাকা|কত\s*হবে|\bprice\b|\bbill\b|delivery\s*charge|how\s*much|total\s*cost|পাওয়া\s*যাবে|হবে\s*কি|যাবে\s*কি|আছে\s*কি|ফিট\s*হবে|লাগবে\s*কি/i.test(t);
+  if (/(?:^|\s)(?:কি|কী|কত|কতো|কেমন|কীভাবে|কিভাবে|কোথায়|কখন|কেন|কোন|কোনটা)(?:\s|$)/.test(t)) return true;
+  return /মোট\s*বিল|বিল\s*(?:কত|কতো)|ডেলিভারি\s*চার্জ|দাম\s*(?:কত|কতো)|(?:কত|কতো)\s*টাকা|(?:কত|কতো)\s*(?:হবে|পড়বে|পরবে)|\bprice\b|\bbill\b|delivery\s*charge|how\s*much|total\s*cost|পাওয়া\s*যাবে|হবে\s*কি|যাবে\s*কি|আছে\s*কি|ফিট\s*হবে|লাগবে\s*কি/i.test(t);
 }
-const BD_PLACES_BN = ['ঢাকা','গাজীপুর','নারায়ণগঞ্জ','নরসিংদী','মানিকগঞ্জ','মুন্সিগঞ্জ','মুন্সীগঞ্জ','কিশোরগঞ্জ','টাঙ্গাইল','ফরিদপুর','গোপালগঞ্জ','মাদারীপুর','শরীয়তপুর','রাজবাড়ী','চট্টগ্রাম','কক্সবাজার','কুমিল্লা','ব্রাহ্মণবাড়িয়া','চাঁদপুর','ফেনী','নোয়াখালী','লক্ষ্মীপুর','খাগড়াছড়ি','রাঙ্গামাটি','রাঙামাটি','বান্দরবান','রাজশাহী','নাটোর','নওগাঁ','চাঁপাইনবাবগঞ্জ','পাবনা','সিরাজগঞ্জ','বগুড়া','জয়পুরহাট','খুলনা','বাগেরহাট','সাতক্ষীরা','যশোর','ঝিনাইদহ','মাগুরা','নড়াইল','কুষ্টিয়া','চুয়াডাঙ্গা','মেহেরপুর','বরিশাল','ভোলা','পটুয়াখালী','পিরোজপুর','ঝালকাঠি','বরগুনা','সিলেট','মৌলভীবাজার','হবিগঞ্জ','সুনামগঞ্জ','রংপুর','দিনাজপুর','গাইবান্ধা','কুড়িগ্রাম','লালমনিরহাট','নীলফামারী','ঠাকুরগাঁও','পঞ্চগড়','ময়মনসিংহ','জামালপুর','নেত্রকোণা','শেরপুর','মিরপুর','উত্তরা','ধানমন্ডি','সাভার','টঙ্গী','আশুলিয়া','মোহাম্মদপুর','বাড্ডা','যাত্রাবাড়ী','গুলশান','বনানী','মতিঝিল','রামপুরা','খিলগাঁও','বসুন্ধরা','কেরানীগঞ্জ','ভবানীপুর','জয়দেবপুর','কোনাবাড়ি','শ্রীপুর','কালিয়াকৈর'];
+const BD_PLACES_BN = ['ঢাকা','গাজীপুর','নারায়ণগঞ্জ','নরসিংদী','মানিকগঞ্জ','মুন্সিগঞ্জ','মুন্সীগঞ্জ','কিশোরগঞ্জ','টাঙ্গাইল','ফরিদপুর','গোপালগঞ্জ','মাদারীপুর','শরীয়তপুর','রাজবাড়ী','চট্টগ্রাম','কক্সবাজার','কুমিল্লা','ব্রাহ্মণবাড়িয়া','চাঁদপুর','ফেনী','নোয়াখালী','লক্ষ্মীপুর','খাগড়াছড়ি','রাঙ্গামাটি','রাঙামাটি','বান্দরবান','রাজশাহী','নাটোর','নওগাঁ','চাঁপাইনবাবগঞ্জ','পাবনা','সিরাজগঞ্জ','বগুড়া','বগুড়া','জয়পুরহাট','খুলনা','বাগেরহাট','সাতক্ষীরা','যশোর','ঝিনাইদহ','মাগুরা','নড়াইল','কুষ্টিয়া','চুয়াডাঙ্গা','মেহেরপুর','বরিশাল','ভোলা','পটুয়াখালী','পিরোজপুর','ঝালকাঠি','বরগুনা','সিলেট','মৌলভীবাজার','হবিগঞ্জ','সুনামগঞ্জ','রংপুর','দিনাজপুর','গাইবান্ধা','কুড়িগ্রাম','লালমনিরহাট','নীলফামারী','ঠাকুরগাঁও','পঞ্চগড়','ময়মনসিংহ','জামালপুর','নেত্রকোণা','শেরপুর','মিরপুর','উত্তরা','ধানমন্ডি','সাভার','টঙ্গী','আশুলিয়া','মোহাম্মদপুর','বাড্ডা','যাত্রাবাড়ী','গুলশান','বনানী','মতিঝিল','রামপুরা','খিলগাঁও','বসুন্ধরা','কেরানীগঞ্জ','ভবানীপুর','জয়দেবপুর','কোনাবাড়ি','শ্রীপুর','কালিয়াকৈর'];
 const BD_PLACES_EN = ['dhaka','gazipur','narayanganj','narsingdi','tangail','chattogram','chittagong','sylhet','rajshahi','khulna','barisal','barishal','rangpur','mymensingh','comilla','cumilla','bogra','bogura','jessore','jashore','cox\'s bazar','mirpur','uttara','dhanmondi','savar','tongi','ashulia','mohammadpur','badda','jatrabari','gulshan','banani','motijheel'];
 const BD_PLACE_RE = new RegExp(`${BD_PLACES_BN.join('|')}|\\b(?:${BD_PLACES_EN.join('|')})\\b`, 'i');
 const ADDRESS_LANDMARK_RE = /(উপজেলা|থানা|গ্রাম|রোড|\broad\b|বাসা|বাড়ি|বাড়ী|ওয়ার্ড|\bward\b|লেন|\blane\b|মহল্লা|বাজার|হাউজ|\bhouse\b|ব্লক|\bblock\b|সেক্টর|\bsector\b|পোস্ট\s*অফিস|ইউনিয়ন|\bunion\b|ডাকঘর|মোড়|পাড়া|সড়ক|এভিনিউ|\bavenue\b|ফ্ল্যাট|\bflat\b|এলাকা|স্টেশন|চৌরাস্তা)/i;
@@ -363,7 +364,9 @@ function extractAddress(text = '') {
 }
 function isBillingQuestion(text = '') {
   const t = normalizeText(bnToEnDigits(text));
-  return /মোট|সর্বমোট|বিল(?:িং)?(?:\s|$)|invoice|\bbill\b|\btotal\b|grand total|সব মিলিয়ে|quantity|পরিমাণ|কত\s*পড়বে|টি\s*কিনলে|(?:\d+|এক|দুই|তিন|চার|পাঁচ)\s*(?:পিস|টা|টি|pcs|pieces)\s*(?:নিলে|কিনলে|লাগলে)|মিলাই|মিলিয়ে|মিলায়ে|(?:ডেলিভারি|কুরিয়ার)\s*(?:চার্জ|খরচ)?\s*(?:সহ|সাথে|যোগ|ধরে)|(?:সহ|সাথে)\s*(?:ডেলিভারি|কুরিয়ার)|delivery\s*(?:charge\s*)?(?:soho|shoho|include|included|including|with)/i.test(t);
+  if (/মোট|সর্বমোট|বিল(?:িং)?(?:\s|$)|invoice|\bbill\b|\btotal\b|grand total|সব মিলিয়ে|quantity|পরিমাণ|(?:কত|কতো)\s*(?:টাকা\s*)?(?:পড়বে|পরবে|আসবে)|টি\s*কিনলে|(?:\d+|এক|দুই|তিন|চার|পাঁচ)\s*(?:পিস|টা|টি|pcs|pieces)\s*(?:নিলে|কিনলে|লাগলে)|মিলাই|মিলিয়ে|মিলায়ে|(?:ডেলিভারি|কুরিয়ার)\s*(?:চার্জ|খরচ)?\s*(?:সহ|সাথে|যোগ|ধরে)|(?:সহ|সাথে)\s*(?:ডেলিভারি|কুরিয়ার)|delivery\s*(?:charge\s*)?(?:soho|shoho|include|included|including|with)/i.test(t)) return true;
+  if (BD_PLACE_RE.test(t) && /(?:দাম|কত|কতো|নিব|নিবো|নিতে|পাঠালে|ডেলিভারি|price|cost|bill)/i.test(t)) return true;
+  return false;
 }
 const WORD_NUMBERS = {
   'এক': 1, 'একটা': 1, 'একটি': 1, 'one': 1, 'single': 1,
@@ -419,21 +422,28 @@ function buildSmartBillReply(product, quantity, deliveryFee, opts = {}) {
   if (!product || !Number.isFinite(unit) || unit < 0 || String(product.price ?? '').trim() === '') return `দুঃখিত, ${name || 'এই পণ্য'}-এর নির্ভরযোগ্য মূল্য ক্যাটালগে নেই, তাই সঠিক বিল হিসাব করা যাচ্ছে না।`;
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_QTY) return `কতটি নিতে চান, সংখ্যাটি নিশ্চিত করে জানাবেন? (১ থেকে ${MAX_ORDER_QTY}-এর মধ্যে)`;
   const subtotal = unit * quantity;
-  const lines = ['স্মার্ট বিল', `পণ্য: ${name}`, quantity === 1 ? `মূল্য: ${unit} টাকা` : `মূল্য: ${unit} টাকা × ${quantity} = ${subtotal} টাকা`];
+  const lines = [
+    `পণ্য: ${name}${opts.preferredColor ? ` (${opts.preferredColor})` : ''}`,
+    quantity === 1 ? `মূল্য: ${unit} টাকা` : `মূল্য: ${unit} টাকা × ${quantity} = ${subtotal} টাকা`
+  ];
   if (deliveryFee === null) {
     const inside = getDeliveryFee('গাজীপুর'), outside = getDeliveryFee('ঢাকা');
-    lines.push(`ডেলিভারি: গাজীপুরের ভেতরে ${inside} টাকা, বাইরে ${outside} টাকা`);
+    lines.push(`হোম ডেলিভারি চার্জ: গাজীপুরের ভেতরে ${inside} টাকা, বাইরে সারাদেশে ${outside} টাকা`);
     lines.push(`সর্বমোট: ${subtotal + inside} টাকা (গাজীপুরের ভেতরে) / ${subtotal + outside} টাকা (বাইরে)`);
+  } else if (deliveryFee === 0) {
+    lines.push('হোম ডেলিভারি চার্জ: ফ্রি ✅');
+    lines.push(`সর্বমোট: ${subtotal} টাকা`);
   } else {
-    lines.push(`ডেলিভারি: ${deliveryFee === 0 ? 'ফ্রি' : deliveryFee + ' টাকা'}`);
+    lines.push(`হোম ডেলিভারি চার্জ: ${deliveryFee} টাকা`);
     lines.push(`সর্বমোট: ${subtotal + deliveryFee} টাকা`);
   }
-  if (opts.assumedQuantity) lines.push(`(পরিমাণ ${quantity}টি ধরা হয়েছে; বেশি নিলে জানান)`);
+  lines.push('(ক্যাশ অন ডেলিভারি—অগ্রিম কোনো টাকা লাগবে না, হাতে পেয়ে চেক করে টাকা দেবেন)');
+  if (opts.assumedQuantity && quantity > 1) lines.push(`(পরিমাণ ${quantity}টি ধরা হয়েছে)`);
   return lines.join('\n');
 }
 
 // -----------------------------------------------------------------------------
-// Vehicle Fitment Database & Matching (Includes TATA EX2 / Pickups)
+// Vehicle Fitment Database & Matching (Includes TATA EX2 / Pickups + Catalog Bikes)
 // -----------------------------------------------------------------------------
 const VEHICLE_FITMENT_DATA = String.raw`BAJAJ~Pulsar 150 (Single Disc / Twin-Dual Disc / Neon / SD / 2021 / 2023)~Pulsar 150;Bajaj Pulsar 150;Pulsar 150 SD;Pulsar 150 Neon;Pulsar 150 Single Disc;Pulsar 150 Twin Disc;Pulsar 150 Dual Disc;Pulsar 150 2021;Pulsar 150 2023;পালসার 150~2001-2026~149 CC~H4 / HS1~Direct Plug-and-Play (DC Conversion Required)~আপনার Pulsar 150-টি কি V1 (পুরোনো), Single Disc, Twin (Dual) Disc নাকি ২০২১/২০২৩ মডেল? সঠিক ভার্সনটা জানালে আরও নিশ্চিত হয়ে বলতে পারব~\b(?:v1|single|twin|dual|neon|sd|2021|2023)\b
 BAJAJ~Pulsar 125 / Pulsar NS125~Pulsar 125;Pulsar NS125;NS 125;পালসার 125~2019-2026~124.4 CC~H4 / HS1~Direct Plug-and-Play
@@ -447,10 +457,10 @@ BAJAJ~Discover 150 / 150F / 150S~Discover 150;Discover 150F;Discover 150S;ডি
 BAJAJ~Platina 100 / ES / Comfortec~Platina 100;Platina ES;Platina Comfortec;প্লাটিনা 100~2006-2026~99.3 CC~HS1 / H4~Direct Fit (DC Conversion Required)
 BAJAJ~Platina 110 H-Gear / ES~Platina 110;Platina 110 H-Gear;Platina 110 ES;প্লাটিনা 110~2019-2026~115.4 CC~HS1 / H4~Direct Plug-and-Play
 BAJAJ~CT 100 / CT 100 ES / CT 110~CT 100;CT 100 ES;CT 110;বাজাজ CT 100~2003-2026~99.3-115 CC~HS1 / H4~Direct Fit (DC Conversion Required)
-BAJAJ~Avenger 150 / 160 Street~Avenger 150;Avenger 160;Avenger 160 Street;অ্যাভেঞ্জার 150~2016-2026~150-160 CC~H4~Direct Plug-and-Play
+BAJAJ~Avenger 150 / 160 / 220 Street~Avenger 150;Avenger 160;Avenger 160 Street;Avenger 220;Bajaj Avenger 220;অ্যাভেঞ্জার 150;অ্যাভেঞ্জার 220~2016-2026~150-220 CC~H4~Direct Plug-and-Play
 BAJAJ~V15 / V12~Bajaj V15;Bajaj V12;V15;V12~2016-2020~124.5-149.5 CC~H4~Direct Plug-and-Play
-YAMAHA~FZ V1 / FZ-S V1~Yamaha FZ V1;FZ V1;FZ-S V1;FZS V1;ইয়ামাহা FZ V1~2008-2015~153 CC~H4~Direct Plug-and-Play
-YAMAHA~FZ V2 / FZ-S V2 / FZS V2 / FZER V2~Yamaha FZ V2;Yamaha FZS V2;Yamaha FZ-S V2;FZ V2;FZ-S V2;FZS V2;FZS Version 2;FZ-S Version 2;FZER V2;FZ ER V2;ইয়ামাহা FZ V2;ইয়ামাহা FZS V2~2014-2021~149 CC~H4~Direct Plug-and-Play
+YAMAHA~FZ V1 / FZ-S V1~Yamaha FZ V1;FZ V1;FZ-S V1;FZS V1;ইয়ামাহা FZ V1;এফজেডএস ভি১~2008-2015~153 CC~H4~Direct Plug-and-Play (DC Conversion Required)
+YAMAHA~FZ V2 / FZ-S V2 / FZS V2 / FZER V2~Yamaha FZ V2;Yamaha FZS V2;Yamaha FZ-S V2;FZ V2;FZ-S V2;FZS V2;FZS Version 2;FZ-S Version 2;FZER V2;FZ ER V2;ইয়ামাহা FZ V2;ইয়ামাহা FZS V2;এফজেডএস ভি২~2014-2021~149 CC~H4~Direct Plug-and-Play
 YAMAHA~FAZER V1 / FAZER V2~Yamaha Fazer V1;Fazer V1;Fazer V2;FAZER V1;FAZER V2;ফেজার V1;ফেজার V2~2009-2020~149-153 CC~H4 (Dual)~Direct Plug-and-Play
 YAMAHA~SZ-R 153 / SZ-RR V2~Yamaha SZ-R 153;SZ-R 153;SZ-RR V2;SZRR V2~2011-2021~149-153 CC~H4~Direct Plug-and-Play
 YAMAHA~Saluto 125 / Disc~Yamaha Saluto 125;Saluto 125;Saluto;Saluto Disc~2016-2022~125 CC~H4 / HS1~Direct Plug-and-Play
@@ -458,11 +468,11 @@ YAMAHA~YBR 125 / Custom / YBX~Yamaha YBR 125;YBR 125;YBR Custom;YBX;Yamaha YBX~2
 YAMAHA~Crux 106~Yamaha Crux 106;Crux 106;ক্রুক্স 106~2003-2014~106 CC~H4 / HS1~Direct Fit (DC Conversion Required)
 YAMAHA~RayZR 113 / Alpha (Halogen Trim)~Yamaha RayZR 113;RayZR 113;RayZR;Ray ZR 113;Yamaha Alpha;Alpha Halogen~2016-2020~113 CC~HS1 / H4~Direct Plug-and-Play
 TVS~Apache RTR 150 / Hyper Edge~TVS Apache RTR 150;Apache RTR 150;Apache Hyper Edge;Hyper Edge~2007-2012~149.7 CC~HS1 / H4~Direct Plug-and-Play
-TVS~Apache RTR 160 2V (Single / Twin Disc)~TVS Apache RTR 160 2V;Apache RTR 160 2V;Apache 160 2V;Apache RTR 160 Single Disc;Apache RTR 160 Twin Disc~2008-2026~159.7 CC~H4 / HS1~Direct Plug-and-Play
-TVS~Apache RTR 180 2V~TVS Apache RTR 180;Apache RTR 180 2V;Apache 180 2V~2011-2019~177.4 CC~H4~Direct Plug-and-Play
+TVS~Apache RTR 160 2V (Single / Twin Disc)~TVS Apache RTR 160 2V;Apache RTR 160 2V;Apache 160 2V;Apache RTR 160 Single Disc;Apache RTR 160 Twin Disc;এপাচি ১৬০;অ্যাপাচি ১৬০ ২ভি~2008-2026~159.7 CC~H4 / HS1~Direct Plug-and-Play
+TVS~Apache RTR 180 2V~TVS Apache RTR 180;Apache RTR 180 2V;Apache 180 2V;অ্যাপাচি ১৮০ ২ভি~2011-2019~177.4 CC~H4~Direct Plug-and-Play
 TVS~Apache RTR 160 4V (Carb Halogen Trim)~Apache RTR 160 4V;TVS Apache 160 4V Carb;Apache 160 4V Halogen~2018-2020~159.7 CC~H4~Direct Fit
 TVS~Metro 100 / KLS / ELS~TVS Metro 100;Metro 100;Metro KLS;Metro ELS;TVS Metro~2009-2026~99.7 CC~HS1 / H4~Direct Fit (DC Conversion Required)
-TVS~Metro Plus 110 / RE~TVS Metro Plus 110;Metro Plus 110;TVS Metro Plus;Metro Plus;TVS Metro+ 110;Metro+ 110;Metro RE;মেট্রো প্লাস 110;টিভিএস মেট্রো প্লাস~2014-2026~109.7 CC~H4 / HS1~Direct Plug-and-Play
+TVS~Metro Plus 110 / RE~TVS Metro Plus 110;Metro Plus 110;TVS Metro Plus;Metro Plus;TVS Metro+ 110;Metro+ 110;Metro RE;মেট্রো প্লাস 110;টিভিএস মেট্রো প্লাস~2014-2026~109.7 CC~H4 / HS1~Direct Plug-and-Play (DC Recommended)
 TVS~Stryker 125~TVS Stryker 125;Stryker 125~2016-2022~124.53 CC~H4~Direct Plug-and-Play
 TVS~Radeon 110~TVS Radeon 110;Radeon 110~2019-2026~109.7 CC~H4~Direct Plug-and-Play
 TVS~Star City / Star City Plus~TVS Star City;Star City Plus;TVS Star City Plus~2005-2020~99.7-109.7 CC~HS1 / H4~Direct Fit (DC Conversion Required)
@@ -472,18 +482,18 @@ TVS~Jupiter 110 / Wego 110~TVS Jupiter 110;Jupiter 110;Jupiter;TVS Wego 110;Wego
 HONDA~CB Shine 125 / Shine SP~Honda CB Shine 125;CB Shine 125;Shine 125;Shine;Honda Shine SP;Shine SP;হোন্ডা শাইন 125~2012-2026~124.73 CC~H4~Direct Plug-and-Play
 HONDA~CB Unicorn 150 / Unicorn 160~Honda CB Unicorn 150;CB Unicorn 150;Honda Unicorn 160;Unicorn 160;ইউনিকর্ন 150~2010-2021~149.2-162.7 CC~H4~Direct Plug-and-Play
 HONDA~CB Trigger 150~Honda CB Trigger 150;CB Trigger 150;Honda Trigger 150~2013-2018~149.1 CC~H4~Direct Plug-and-Play
-HONDA~CB Hornet 160R (Halogen Version)~Honda CB Hornet 160R;CB Hornet 160R;Hornet 160R Halogen~2016-2019~162.7 CC~H4~Direct Plug-and-Play
+HONDA~CB Hornet 160R (Halogen Version)~Honda CB Hornet 160R;CB Hornet 160R;Hornet 160R;Hornet 160R Halogen;হোন্ডা হর্নেট ১৬০আর~2016-2019~162.7 CC~H4~Direct Plug-and-Play (DC Conversion Required)
 HONDA~Livo 110 / Disc~Honda Livo 110;Livo 110;Honda Livo Disc;Livo Disc~2015-2026~109.19 CC~H4~Direct Plug-and-Play
 HONDA~Dream Neo 110 / Dream 110 / CD 110~Honda Dream Neo 110;Dream Neo 110;Honda Dream 110;Dream 110;Honda CD 110;CD 110~2014-2026~109.19 CC~H4~Direct Plug-and-Play
 HONDA~Dio 110 / Activa (Halogen Trim)~Honda Dio 110;Dio 110;Dio;Honda Activa;Activa;Activa Halogen;Honda Activa Halogen~2015-2020~109.2 CC~HS1 / H4~Direct Plug-and-Play
-SUZUKI~Gixxer 155 / Gixxer SF (Halogen Carb)~Suzuki Gixxer 155;Gixxer 155;Gixxer SF Halogen;Gixxer SF Carb;Gixxer SF~2015-2019~154.9 CC~H4~Direct Plug-and-Play
+SUZUKI~Gixxer 150 / 155 / Monotone / SF (Halogen Carb)~Suzuki Gixxer 155;Suzuki Gixxer 150;Gixxer 155;Gixxer 150;Gixxer Monotone;Gixxer SF Halogen;Gixxer SF Carb;Gixxer SF;জিক্সার ১৫০;জিক্সার মনোটোন~2015-2019~154.9 CC~H4~Direct Plug-and-Play
 SUZUKI~GSX 125~Suzuki GSX 125;GSX125~2020-2026~125 CC~H4~Direct Plug-and-Play
 SUZUKI~GS150R~Suzuki GS150R;GS 150 R~2010-2016~149.5 CC~H4~Direct Plug-and-Play
 SUZUKI~Hayate 110 / Hayate EP~Suzuki Hayate 110;Hayate 110;Hayate EP~2015-2022~113 CC~H4~Direct Plug-and-Play
 SUZUKI~Slingshot 125~Suzuki Slingshot 125;Slingshot 125~2011-2015~124 CC~H4~Direct Plug-and-Play
 SUZUKI~Access 125 / Let’s 110~Suzuki Access 125;Access 125;Suzuki Lets 110;Suzuki Let’s 110;Lets 110;Let’s 110~2014-2020~112.8-124 CC~HS1 / H4~Direct Plug-and-Play
-HERO~Hero Hunk (150 / Matt Edition / DD)~Hero Hunk;Hunk;Hero Hunk 150;Hunk 150;Hunk Matt Edition;Hunk Matt;Hunk DD;হিরো হাঙ্ক;হিরো হান্ক;হাঙ্ক~2008-2022~149.2 CC~H4~Direct Plug-and-Play~আপনার Hunk-টি কি ২০১০ সালের Hero Honda Hunk, নাকি পরের মডেল (Hero Hunk 150 / Matt Edition / DD)?~\b(?:honda|2010|150|matt|dd)\b
-HERO~Glamour 125 / BS4 / i3S~Hero Glamour 125;Glamour 125;Glamour BS4;Glamour i3S~2006-2026~124.7 CC~H4 / HS1~Direct Plug-and-Play
+HERO~Hero Hunk (150 / Matt Edition / DD / 2022)~Hero Hunk;Hunk;Hero Hunk 150;Hunk 150;Hunk Matt Edition;Hunk Matt;Hunk DD;Hunk 2022;হিরো হাঙ্ক;হিরো হান্ক;হাঙ্ক~2008-2026~149.2 CC~H4~Direct Plug-and-Play (DC Conversion Required if AC)~আপনার Hunk-টি কি ২০১০ সালের Hero Honda Hunk, নাকি পরের মডেল (Hero Hunk 150 / Matt Edition / DD)?~\b(?:honda|2010|150|matt|dd|2022)\b
+HERO~Glamour 125 / BS4 / i3S~Hero Glamour 125;Glamour 125;Glamour BS4;Glamour i3S;হিরো গ্লামার~2006-2026~124.7 CC~H4 / HS1~Direct Plug-and-Play (DC Conversion Required)
 HERO~Passion Pro / Passion XPro / XTec~Hero Passion Pro;Passion Pro;Passion XPro;Passion XTec;Passion Xtec~2010-2026~97.2-109.1 CC~H4 / HS1~Direct Plug-and-Play
 HERO~Hero Splendor (Plus / Pro / xTec)~Hero Splendor;Splendor;Hero Splendor Plus;Splendor Plus;Hero Splendor Pro;Splendor Pro;Hero Splendor xTec;Splendor xTec;Splendor Plus xTec;Hero Splendor Plus xTec;হিরো স্প্লেন্ডার;স্প্লেন্ডার~2004-2026~97.2-109.1 CC~HS1 / H4~Direct Fit (DC Conversion Required)~আপনার Splendor-টি কোনটি — Plus, Pro, xTec নাকি iSmart 110 (i3S)? আর কত সালের মডেল?~\b(?:plus|pro|xtec|ismart|i3s)\b
 HERO~HF Deluxe / Dawn~Hero HF Deluxe;HF Deluxe;Hero Dawn;Hero HF Dawn~2012-2026~97.2 CC~HS1 / H4~Direct Fit (DC Conversion Required)
@@ -491,6 +501,7 @@ HERO~Xtreme 150 / Xtreme Sports~Hero Xtreme 150;Xtreme 150;Hero Xtreme Sports;Xt
 HERO~Achiever 150~Hero Achiever 150;Achiever 150~2012-2019~149.1 CC~H4~Direct Plug-and-Play
 HERO~Ignitor 125~Hero Ignitor 125;Ignitor 125~2018-2023~124.7 CC~H4~Direct Plug-and-Play
 HERO~Pleasure 100 / Maestro Edge 110 (Halogen)~Hero Pleasure 100;Pleasure 100;Pleasure;Hero Maestro Edge 110;Maestro Edge 110;Maestro Edge 110 Halogen;Maestro Edge Halogen~2012-2020~102-110 CC~HS1 / H4~Direct Plug-and-Play
+KTM~Duke 200 / Duke 390 (Halogen Model)~KTM Duke 200;Duke 200;KTM Duke 390;Duke 390;ডিউক ২০০;ডিউক ৩৯০~2012-2019~200-373 CC~H4~Direct Fit (Dust Cap Trim Needed)
 RUNNER / OTHER~Turbo 125~Runner Turbo 125;Turbo 125;রানার টার্বো 125~2013-2026~124.8 CC~H4~Direct Plug-and-Play
 RUNNER / OTHER~Knight Rider 150~Runner Knight Rider 150;Knight Rider 150~2017-2023~150 CC~H4~Direct Plug-and-Play
 RUNNER / OTHER~Royal 110 / Cheeta 100~Runner Royal 110;Royal 110;Runner Cheeta 100;Cheeta 100;Runner Cheetah 100~2012-2026~100-110 CC~HS1 / H4~Direct Fit (DC Conversion Required)
@@ -527,10 +538,35 @@ HERO~Hero Splendor iSmart 110 (i3S)~Hero Splendor iSmart 110;Splendor iSmart 110
   return { id: index + 1, brand, model, aliases: String(aliases || '').split(';').filter(Boolean), years: String(years || '').trim(), cc: String(cc || '').trim(), socket: String(socket || '').trim(), fitment: String(fitment || '').trim(), ask: String(ask || '').trim(), specificRe };
 });
 
+// Bikes with factory-sealed LED headlight units (no H4 socket -> recommend Fog Light instead)
+const INCOMPATIBLE_HEADLIGHT_BIKES = [
+  { name: 'Suzuki Gixxer FI ABS / Gixxer SF FI', re: /(?:gixxer|জিক্সার).*(?:fi|abs|250)|(?:fi|abs).*(?:gixxer|জিক্সার)/i },
+  { name: 'Honda XBlade 160 / V2', re: /x\s*-?\s*blade|এক্স\s*ব্লেড|এক্সব্লেড/i },
+  { name: 'Yamaha R15 V3 / V4 / R15M', re: /\br\s*15\s*(?:v\s*[34]|m)|আর\s*১৫\s*(?:ভি\s*[৩৪]|এম)/i },
+  { name: 'Yamaha MT-15', re: /\bmt\s*-?\s*15\b|এমটি\s*১৫/i },
+  { name: 'Yamaha FZ-S V3 / V4 / FZ-X', re: /\bfz\s*-?\s*s?\s*(?:v\s*[34]|fi\s*v\s*[34]|x)\b|এফজেড(?:এস)?\s*ভি\s*[৩৪]/i },
+  { name: 'Bajaj Pulsar N160 / N250 / F250', re: /pulsar\s*[nf]\s*(?:160|250)|পালসার\s*[এনএফ]\s*(?:১৬০|২৫০)|\bn\s*160\b|\bn\s*250\b/i },
+  { name: 'Hero Xtreme 160R / Thriller 160R / Hunk 150R', re: /(?:xtreme|thriller|এক্সট্রিম|থ্রিলার)\s*160|hunk\s*150\s*r/i },
+  { name: 'Honda Hornet 2.0 / SP 160 / CBR 150R', re: /hornet\s*2\.?0|sp\s*160|cbr\s*150|cb\s*150\s*r/i },
+  { name: 'TVS Apache RTR 160 4V (LED) / 200 4V (LED)', re: /apache.*(?:160\s*4v.*(?:led|bs6|fi|202[1-6])|200\s*4v)/i }
+];
+
+function findIncompatibleHeadlightBike(text = '') {
+  const t = bnToEnDigits(normalizeText(text));
+  if (!t) return null;
+  const hit = INCOMPATIBLE_HEADLIGHT_BIKES.find(item => item.re.test(t));
+  return hit ? hit.name : null;
+}
+
+function buildIncompatibleHeadlightReply(bikeName) {
+  return `না ভাই, ${bikeName} বাইকটিতে কোম্পানি থেকে স্টক অবস্থায় বিল্ট-ইন সিলড LED হেডলাইট ইউনিট থাকে এবং এতে আলাদা কোনো H4 বাল্ব সকেট নেই—তাই আমাদের H4 হেডলাইটটি সরাসরি লাগানো যাবে না।\nতবে আপনার বাইকের আলো দ্বিগুণ বাড়াতে আমাদের ইউনিভার্সাল **৫ লেন্স ফগ লাইট** (৪৫০ টাকা, ২০W, ২০০ দিনের ওয়ারেন্টি; গাজীপুরে ডেলিভারি ৫০ টাকা ও বাইরে ১০০ টাকা) বা **১২ লেন্স ফগ লাইট** (৭৫০ টাকা) সহজেই ফিট হবে! আপনি কি ফগ লাইট সম্পর্কে জানতে চান?`;
+}
+
 function compactVehicleText(value = '') {
   return normalizeText(bnToEnDigits(value)).replace(/[^\p{L}\p{M}\p{N}]/gu, '');
 }
 function findVehicleCompatibility(text = '') {
+  if (findIncompatibleHeadlightBike(text)) return null;
   const query = compactVehicleText(text);
   if (!query) return null;
   const hits = [];
@@ -562,6 +598,9 @@ function buildVehicleFitmentReply(row, year) {
     const connection = /Direct Plug-and-Play/i.test(row.fitment) ? 'কনভার্সনের পরে Direct Plug-and-Play' : 'Direct Fit';
     return `✅ আপনার ${name}-এর জন্য আমাদের তালিকা অনুযায়ী ${socket ? socket + '; ' : ''}${connection}।\n⚠️ শুধু একটি বিষয়: হেডলাইট লাগানোর আগে বাইকের AC supply-কে DC-তে convert করতে হবে।`;
   }
+  if (/Dust Cap Trim/i.test(row.fitment)) {
+    return `✅ আপনার ${name}-এ H4 সকেটে ফিট হবে (${socket ? socket + '; ' : ''}Direct Fit, বাইক DC হওয়ায় সরাসরি জ্বলবে)। শুধু পেছনে মিনি ফ্যানের কারণে রাবার ডাস্ট ক্যাপটি সামান্য কেটে অ্যাডজাস্ট করে নিতে হতে পারে।`;
+  }
   if (/Direct Plug-and-Play/i.test(row.fitment)) return `✅ দারুণ! আপনার ${name}-এ আমাদের H4 হেডলাইট সরাসরি ফিট হবে (${socket ? socket + ', ' : ''}fitment: Direct Plug-and-Play; কোনো তার কাটা লাগবে না) 😊`;
   return `আপনার ${name} সম্পর্কে আমাদের তালিকায় ${socket ? socket + ' এবং ' : ''}fitment: ${row.fitment} উল্লেখ আছে।`;
 }
@@ -571,19 +610,19 @@ function isVehicleHeadlightFitmentInquiry(currentText = '', recentContext = '', 
   const context = `${String(recentContext || '').normalize('NFKC')}\n${current}`;
   const asksFitOrMatch = /(?:fit(?:s|ment)?|ফিট(?:িং)?|compatible|compatibility|will\s+it\s+fit|does\s+it\s+fit|match(?:es|ing)?|ম্যাচ|মিলবে|মিলে\s*কি|মিলবে\s*কি|হবে\s*কি|ফিট\s*হবে|লাগবে\s*কি|লাগানো\s*(?:যাবে|যায়|হবে)|বসবে|বসানো\s*যাবে|সেট\s*(?:হবে|করা\s*যাবে)|চলবে\s*(?:কি|না)|সাপোর্ট\s*(?:করবে|করে)|support\s*(?:it|my)|কাজ\s*করবে\s*কি|ব্যবহার\s*করা\s*যাবে)/i.test(current);
   const genericFitmentFollowup = /(?:এটা|এটি|ওটা|ওইটা|এইটা|সেটা|লাইটটা|হেডলাইটটা)\s*(?:(?:কি|কী)\s*)?(?:হবে|লাগবে|ফিট\s*হবে|মিলবে|লাগানো\s*যাবে)|(?:ফিট\s*হবে|হবে\s*কি|লাগবে\s*কি|মিলবে\s*কি|লাগানো\s*যাবে)/i.test(current)
-    && !/(?:দাম|মূল্য|price|কত\s*টাকা|খরচ|বিল|bill|delivery|ডেলিভারি|quantity|পরিমাণ)/i.test(current);
+    && !/(?:দাম|মূল্য|price|কত\s*টাকা|কতো|খরচ|বিল|bill|delivery|ডেলিভারি|quantity|পরিমাণ)/i.test(current);
   const mentionsPlugOrSocket = /(?:plug|প্লাগ|socket|সকেট|h\s*-?\s*4|hs\s*-?\s*1|3\s*-?\s*pin|৩\s*পিন|তিন\s*পিন)/i.test(current);
   const asksPlugMatch = mentionsPlugOrSocket && /(?:মিলবে|মিলে|ম্যাচ|match|fit|ফিট|হবে|লাগবে|সাপোর্ট|support|compatible|লাগানো)/i.test(current);
-  const vehicleMentioned = /(?:বাইক|মোটরসাইকেল|bike|motorcycle|motorbike|গাড়ি|কার|\bcar\b|cng|সিএনজি|বাস|\bbus\b|ট্রাক|truck|ভ্যান|\bvan\b|পিকআপ|pickup|যানবাহন|vehicle|মডেল|\bmodel\b|discover|ডিসকভার|pulsar|পালসার|apache|অ্যাপাচি|yamaha|bajaj|\btvs\b|hero|honda|suzuki|gixxer|splendor|fz\s*\d*|r15|corolla|allion|premio|hiace|civic|alto|wagon\s*r|swift|nissan|toyota|mahindra|\btata\b|টাটা|ex2|ace|mitsubishi)/i.test(context);
-  const headlightContext = /(?:হেড\s*লাইট|হেডলাইট|head\s*light|headlight|headlamp|head\s*lamp|বাল্ব|bulb|projector|প্রজেক্টর|প্রজেকশন|plug|প্লাগ|socket|সকেট|h\s*-?\s*4|hs\s*-?\s*1|3\s*-?\s*pin|৩\s*পিন|তিন\s*পিন)/i.test(context);
-  const knownModelInContext = Boolean(findVehicleCompatibility(current) || findVehicleCompatibility(context));
+  const vehicleMentioned = /(?:বাইক|মোটরসাইকেল|bike|motorcycle|motorbike|গাড়ি|কার|\bcar\b|cng|সিএনজি|বাস|\bbus\b|ট্রাক|truck|ভ্যান|\bvan\b|পিকআপ|pickup|যানবাহন|vehicle|মডেল|\bmodel\b|discover|ডিসকভার|pulsar|পালসার|apache|অ্যাপাচি|yamaha|bajaj|\btvs\b|hero|honda|suzuki|gixxer|xblade|splendor|fz\s*\d*|r15|mt15|corolla|allion|premio|hiace|civic|alto|wagon\s*r|swift|nissan|toyota|mahindra|\btata\b|টাটা|ex2|ace|mitsubishi|duke)/i.test(context);
+  const headlightContext = /(?:হেড\s*লাইট|হেডলাইট|head\s*light|headlight|headlamp|head\s*lamp|বাল্ব|bulb|projector|প্রজেক্টর|প্রজেকশন|plug|প্লাগ|socket|সকেট|h\s*-?\s*4|hs\s*-?\s*1|3\s*-?\s*pin|৩\s*পিন|তিন\s*পিন|ফিটমেন্ট)/i.test(context);
+  const knownModelInContext = Boolean(findIncompatibleHeadlightBike(current) || findVehicleCompatibility(current) || findVehicleCompatibility(context));
   return (vehicleMentioned || knownModelInContext) && (headlightContext || knownModelInContext) && (asksFitOrMatch || asksPlugMatch || genericFitmentFollowup);
 }
 const VEHICLE_FAMILY_HINTS = [
-  { key: 'pulsar', word: 'Pulsar', re: /pulsar|পালসার/i, ask: 'আপনার Pulsar-টি কোনটি — 125, 135, 150 (V1 / Single Disc / Twin Disc), 180 নাকি 220? আর কত সালের মডেল?' },
+  { key: 'pulsar', word: 'Pulsar', re: /pulsar|পালসার/i, ask: 'আপনার Pulsar-টি কোনটি — 125, 135, 150 (V1 / Single Disc / Twin Disc), N160, 180 নাকি 220? আর কত সালের মডেল?' },
   { key: 'splendor', word: 'Splendor', re: /splendor|স্প্লেন্ডার/i, ask: 'আপনার Splendor-টি কোনটি — Plus, Pro, xTec নাকি iSmart 110 (i3S)? আর কত সালের মডেল?' },
   { key: 'hunk', word: 'Hunk', re: /hunk|হাঙ্ক|হান্ক/i, ask: 'আপনার Hunk-টি কি ২০১০ সালের Hero Honda Hunk, নাকি পরের মডেল (Hero Hunk 150 / Matt Edition / DD)?' },
-  { key: 'fz', word: 'FZ', re: /\bfz(?:s|er)?\b|fazer|ফেজার/i, ask: 'আপনার Yamaha FZ-টি কোনটি — FZ V1, FZ-S V2 (FZS V2) নাকি Fazer?' },
+  { key: 'fz', word: 'FZ', re: /\bfz(?:s|er)?\b|fazer|ফেজার/i, ask: 'আপনার Yamaha FZ-টি কোনটি — FZ V1, FZ-S V2, FZ-S V3/V4 নাকি Fazer?' },
   { key: 'metro', word: 'Metro', re: /metro|মেট্রো/i, ask: 'আপনার TVS Metro-টি কোনটি — Metro 100 নাকি Metro Plus 110?' }
 ];
 function findVehicleFamilyHint(text = '') {
@@ -636,13 +675,12 @@ function productFacts(p) {
   return lines.slice(0, 25).join('\n') || 'অতিরিক্ত স্পেসিফিকেশন ক্যাটালগে নেই';
 }
 const SALES_AND_QUALITY_RULES = `
-৯) কনসাল্টেটিভ বিক্রয়ের আচরণ (অর্ডার চাপাচাপি নয়): প্রথমে গ্রাহকের প্রশ্নের সঠিক উত্তর দিন। কথায় কথায় ঠিকানা ও মোবাইল নম্বর চাইবেন না। বরং পণ্য অনুযায়ী প্রয়োজনীয় পরামর্শ দিন—যেমন: হেডলাইট হলে বাইক/গাড়ির মডেল জেনে ফিটমেন্ট যাচাই; ফগ লাইট হলে বাইক/ছোট গাড়ি (৫ লেন্স নিরাপদ) নাকি বড় গাড়ি (১২ লেন্স ভালো); এঞ্জেল উইংস হলে পছন্দের কালার (সাদা/লাল/নীল)। গ্রাহক নিজে অর্ডার করতে আগ্রহ দেখালে তবেই ঠিকানা ও মোবাইল নম্বর চাইবেন।
+৯) কনসাল্টেটিভ বিক্রয়ের আচরণ: প্রথমে গ্রাহকের প্রশ্নের সঠিক উত্তর দিন। দাম বলার সময় অবশ্যই ডেলিভারি চার্জ ও সর্বমোট টাকা উল্লেখ করুন (H4 হেডলাইট ফ্রি ডেলিভারি -> মোট ১০৯৯ টাকা; অন্য পণ্যে গাজীপুরে ৫০ টাকা ও বাইরে ১০০ টাকা)। কথায় কথায় ঠিকানা ও মোবাইল নম্বর চাইবেন না।
 ১০) আপত্তি মোকাবিলা (দাম কমানো): দাম বেশি বা কমানো যাবে কি না বললে ভদ্রভাবে জানান দাম পূর্ব নির্ধারিত (Fixed); আমরা সরাসরি ইমপোর্টার, লোকাল থেকে সোর্স করি না—অন্যরা প্রায় দ্বিগুণ দামে বিক্রি করে; আর সাথে ওয়ারেন্টি ও টেস্ট করে নেওয়ার সুবিধা রয়েছে।
 ১১) মেজাজ: গ্রাহক বিরক্ত বা রাগী হলে ছোট, শান্ত ও ক্ষমাপ্রার্থী ভাষায় উত্তর দিন।
 ১২) নিশ্চয়তা: ক্যাটালগ বা FAQ-এ না থাকা তথ্য অনুমান করবেন না।
-১৩) উত্তরের গঠন: প্রথমে সরাসরি উত্তর, তারপর প্রয়োজনে পণ্য অনুযায়ী একটি স্বাভাবিক পরামর্শমূলক প্রশ্ন।
-১৪) একক-পণ্য ও বর্তমান পণ্য: গ্রাহক যে পণ্য সম্পর্কে জিজ্ঞেস করছেন শুধু সেই পণ্যের দাম/তথ্য দেবেন।
-১৫) সাধারণ টেক্সট: Messenger-এ Markdown দেখায় না; ** বা # ব্যবহার করবেন না।`;
+১৩) একক-পণ্য ফোকাস: গ্রাহক যে পণ্য নিয়ে কথা বলছেন শুধু সেই পণ্য থেকেই সেল জেনারেট করুন। হেডলাইটের কাস্টমারকে ফগ লাইট সাজেস্ট করবেন না—শুধুমাত্র তার বাইকে H4 হেডলাইট ফিট না হলে তখনই ফগ লাইট সাজেস্ট করবেন। এঞ্জেল উইংস বা ফগ লাইটের ক্ষেত্রে বাইকের মডেল জানতে চাইবেন না।
+১৪) সাধারণ টেক্সট: Messenger-এ Markdown দেখায় না; ** বা # ব্যবহার করবেন না।`;
 
 // -----------------------------------------------------------------------------
 // Voice Transcription
@@ -786,7 +824,8 @@ module.exports = {
   MAX_ORDER_QTY, BANGLISH_ORDER_RE, HOWTO_WORDS_RE, ORDER_WORDS_RE, isExplicitOrderIntent, isHowToOrderQuestion, isYes, isNo,
   PHONE_RE, extractPhone, stripPhones, looksLikeQuestion, BD_PLACE_RE, cleanAddress, extractAddress,
   isBillingQuestion, extractQuantity, getDeliveryFee, shortProductName, buildSmartBillReply,
-  VEHICLE_FITMENT_DATA, compactVehicleText, findVehicleCompatibility, vehicleVariantSpecified,
+  VEHICLE_FITMENT_DATA, findIncompatibleHeadlightBike, buildIncompatibleHeadlightReply,
+  compactVehicleText, findVehicleCompatibility, vehicleVariantSpecified,
   VEHICLE_FITMENT_HANDOFF_REPLY, describeVehicle, buildVehicleFitmentReply, isVehicleHeadlightFitmentInquiry,
   VEHICLE_FAMILY_HINTS, findVehicleFamilyHint, MODEL_YEAR_RE, extractModelYear, isYearOnlyMessage,
   vehicleYearInRange, buildVehicleYearReply,
