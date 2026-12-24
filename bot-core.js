@@ -11,7 +11,8 @@ const {
   MAX_ORDER_QTY, isExplicitOrderIntent, isHowToOrderQuestion, isNo,
   extractPhone, stripPhones, looksLikeQuestion, cleanAddress, extractAddress,
   extractQuantity, getDeliveryFee, shortProductName,
-  VEHICLE_FITMENT_DATA, findVehicleCompatibility, vehicleVariantSpecified,
+  VEHICLE_FITMENT_DATA, findIncompatibleHeadlightBike, buildIncompatibleHeadlightReply,
+  compactVehicleText, findVehicleCompatibility, vehicleVariantSpecified,
   VEHICLE_FITMENT_HANDOFF_REPLY, buildVehicleFitmentReply, findVehicleFamilyHint,
   parseChatCommand, parseDurationMs, formatDuration, buildAdminChatHelp
 } = svc;
@@ -27,11 +28,10 @@ module.exports = function initBotCore(ctx) {
   const AUTO_ALIAS_NOISE = new Set(['বাইক','ও','কার','এবং','and','for','motorcycle','bike','car','led','এলইডি','light','lights','লাইট','ফোগ','fog','spotlight','স্পটলাইট','projector','প্রজেক্টর','headlight','হেডলাইট','with','উইথ','এর','the','a','of','universal','mini','মিনি','বাইকের','গাড়ির'].map(normalizeText));
   let autoAliasCache = { key: null, map: new Map() };
 
-  // Meta automated greeting/ad echo patterns that should NOT trigger human takeover
   const AUTOMATED_META_ECHO_RE = /^(?:hi\s+[^!]+!\s*please let us know how we can help you\.?|call now for faster service\.?|an audio call prompt was sent\.?|thanks? for (?:messaging|contacting) us\.?|we(?:'ve| have) received your message\.?|আপনার মেসেজের জন্য ধন্যবাদ)/i;
 
   // ---------------------------------------------------------------------------
-  // 1. Product Lookup (Exact + Bangla Phonetic/Fuzzy), Topic & FAQ Search
+  // 1. Product Lookup, Topic & FAQ Search (including H4 Bike Fitment FAQs)
   // ---------------------------------------------------------------------------
   function getProductIdentifiers(p, useAuto = false) {
     const aliases = (Array.isArray(p.aliases) ? p.aliases : []).filter(a => !GENERIC_PRODUCT_IDENTIFIERS.has(normalizeText(a)));
@@ -271,6 +271,34 @@ module.exports = function initBotCore(ctx) {
     }
     return null;
   }
+
+  // Matches H4 bike fitment FAQs in catalog.json even when customer sends just the model name
+  const FITMENT_FAQ_NOISE = new Set(['বাইক','বাইকে','মডেল','মডেলের','হবে','কি','কী','এই','প্রজেকশন','প্রজেক্টর','মিনি','লাইট','লাইটটি','হেডলাইট','বাল্ব','বাল্বটা','লাগানো','যাবে','ফিট','করবে','সাপোর্ট','কোনো','সমস্যা','ভার্শন','ভার্সন','পুরোনো','হ্যালোজেন','h4','led','model','bike','biker','light','projector','mini','install','kora','jabe','hoba','hobe','fitting','fit','ki','ei','te','er','ba','kono','jhamela','a','e'].map(normalizeText));
+  function findHeadlightFitmentFaq(query) {
+    const qTokens = tokenize(bnToEnDigits(query)).filter(t => !FITMENT_FAQ_NOISE.has(t) && t.length >= 2);
+    if (!qTokens.length) return null;
+    const fitmentFaqs = ctx.getFaqs().filter(f => {
+      const cat = normalizeText(f.category || ''), q = normalizeText(f.question || '');
+      return cat.includes('h4') || /h4|ফিট|ফিটিং|সকেট|বসবে|লাগানো\s*যাবে|install|support|model/i.test(q);
+    });
+    const scored = [];
+    for (const faq of fitmentFaqs) {
+      const fqTokens = tokenize(bnToEnDigits(faq.question || '')).filter(t => !FITMENT_FAQ_NOISE.has(t) && t.length >= 2);
+      if (!fqTokens.length) continue;
+      let hits = 0;
+      for (const qt of qTokens) {
+        if (fqTokens.some(ft => ft === qt || tokenFuzzyMatches(qt, ft))) hits++;
+      }
+      if (hits >= 2 || (hits === 1 && qTokens.some(t => t.length >= 4 && !/^\d+$/.test(t)))) {
+        scored.push({ faq, hits, ratio: hits / fqTokens.length });
+      }
+    }
+    scored.sort((a, b) => (b.hits - a.hits) || (b.ratio - a.ratio));
+    if (!scored.length) return null;
+    if (scored.length > 1 && scored[0].hits === scored[1].hits && Math.abs(scored[0].ratio - scored[1].ratio) < 0.05) return null;
+    return scored[0].faq;
+  }
+
   function catalogProductForUrl(url) {
     const canonical = value => { try { const u = new URL(value); return `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.replace(/\/$/, '')}`; } catch (_) { return ''; } };
     const wanted = canonical(url); if (!wanted) return null;
@@ -452,16 +480,18 @@ module.exports = function initBotCore(ctx) {
     if (Date.now() - Number(p.at) > 15 * 60 * 1000) { delete c.pendingVehicleAsk; return null; }
     const t = String(text || '').trim();
     if (!t || t.length > 80) return null;
+    const incomp = findIncompatibleHeadlightBike(t);
+    if (incomp) { delete c.pendingVehicleAsk; return { incompatibleBike: incomp }; }
     let row = findVehicleCompatibility(t), used = t;
     if (!row && p.word) { used = `${p.word} ${t}`; row = findVehicleCompatibility(used); }
     if (!row && p.kind === 'variant') {
       const base = VEHICLE_FITMENT_DATA.find(r => r.id === Number(p.rowId));
       if (base && base.specificRe && t.length <= 40 && base.specificRe.test(normalizeText(bnToEnDigits(t)))) { row = base; used = t; }
     }
-    if (!row) return null;
-    delete c.pendingVehicleAsk;
-    saveVehicleRow(senderId, row, used);
-    return row;
+    if (row) { delete c.pendingVehicleAsk; saveVehicleRow(senderId, row, used); return { row }; }
+    const faq = findHeadlightFitmentFaq(t);
+    if (faq) { delete c.pendingVehicleAsk; return { faq }; }
+    return null;
   }
   function noteQueuedCustomerText(senderId, text, receivedAt) {
     const id = String(senderId || ''), t = String(text || '').normalize('NFKC').trim();
@@ -545,7 +575,7 @@ module.exports = function initBotCore(ctx) {
     if (!row && lightTopic && topic.category === 'headlight') cands.push({ kind: 'vehicle', key: 'vehicle', text: `আপনার বাইক বা গাড়ির মডেল ও সাল কত? জানালে আমি এখনই মিলিয়ে বলে দিচ্ছি ${product ? 'এই লাইটটি' : 'লাইটটি'} সরাসরি ফিট হবে কি না 🏍️`, pending: { kind: 'vehicle' } });
     if (product && productHasMedia(product) && !alreadyServedMedia(senderId)) cands.push({ kind: 'media', key: `media:${product.id}`, text: 'লাইটের আলো কেমন হয় তা ভিডিও বা ছবিতে দেখতে চান? 🎥' });
     if (product) cands.push({ kind: 'order', key: `order:${product.id}`, repeatable: true, text: 'সব ঠিক থাকলে আপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?' });
-    cands.push({ kind: 'more', key: 'more', repeatable: true, text: 'আর কোনো মডেল বা পণ্যের তথ্য লাগলে বলুন, আমি এখনই জানিয়ে দিচ্ছি 😊' });
+    cands.push({ kind: 'more', key: 'more', repeatable: true, text: 'আর কোনো তথ্য লাগলে বলুন, আমি এখনই জানিয়ে দিচ্ছি 😊' });
     const allowed = x => (!opts.only || opts.only.includes(x.kind)) && !(opts.exclude || []).includes(x.kind);
     const usable = cands.filter(allowed);
     return usable.find(x => !asked.includes(x.key)) || usable.find(x => x.repeatable && asked[asked.length - 1] !== x.key) || null;
@@ -564,8 +594,29 @@ module.exports = function initBotCore(ctx) {
       return `${base}\n\n${pick.text}`;
     } catch (err) { console.error('[Sales] question skipped:', err.message); return reply; }
   }
+  function buildHeadlightConfirmTail() {
+    return 'H4 LED মিনি প্রজেক্টর হেডলাইটের দাম ১০৯৯ টাকা (সারাদেশে ফ্রি হোম ডেলিভারি ✅ ও ৪০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি; ডেলিভারিম্যানের সামনে চেক করে টাকা দেবেন)।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?';
+  }
+  function formatFitmentFaqReply(senderId, faq) {
+    const ans = String(faq?.answer || '').trim();
+    const isIncompatible = /^\s*না\b/.test(ans);
+    if (isIncompatible) {
+      clearActiveProduct(senderId);
+      setActiveCategory(senderId, 'foglight');
+      return `${ans}\nতবে আপনার বাইকের আলো বাড়ানোর জন্য আমাদের ইউনিভার্সাল **৫ লেন্স ফগ লাইট** (৪৫০ টাকা, ২০W, ২০০ দিনের ওয়ারেন্টি; গাজীপুরে ডেলিভারি ৫০ টাকা ও বাইরে ১০০ টাকা) বা **১২ লেন্স ফগ লাইট** (৭৫০ টাকা) সহজেই ফিট হবে! আপনি কি ফগ লাইট সম্পর্কে জানতে চান?`;
+    }
+    const h4Prod = ctx.getProducts().find(p => String(p.id) === 'prod_00953669');
+    if (h4Prod) rememberActiveProduct(senderId, h4Prod);
+    return `${ans}\n${buildHeadlightConfirmTail()}`;
+  }
   function buildFitmentAnswerWithQuestion(senderId, customerText, fitmentContext) {
     const unknownModelReply = `${VEHICLE_FITMENT_HANDOFF_REPLY}\nবাইক/গাড়ির পুরো নাম, সাল অথবা বর্তমান হেডলাইট সকেটের একটি ছবি পাঠান — আমরা এখনই নিশ্চিত করে জানাব! 📸`;
+    const incomp = findIncompatibleHeadlightBike(customerText);
+    if (incomp) {
+      clearActiveProduct(senderId);
+      setActiveCategory(senderId, 'foglight');
+      return buildIncompatibleHeadlightReply(incomp);
+    }
     const directRow = findVehicleCompatibility(customerText);
     const family = directRow ? null : findVehicleFamilyHint(customerText);
     if (family) {
@@ -576,10 +627,14 @@ module.exports = function initBotCore(ctx) {
       return `${family.ask}\nসঠিক মডেলটা জানালে আমি এখনই মিলিয়ে বলে দিচ্ছি লাইটটা আপনার বাইকে সরাসরি ফিট হবে কি না 🏍️`;
     }
     const row = directRow || getKnownVehicleCompatibility(senderId, customerText, fitmentContext);
-    if (!row) return unknownModelReply;
-    const fitReply = buildVehicleFitmentReply(row);
-    const trustNote = 'এতে ৪০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি ও ফ্রি হোম ডেলিভারি পাবেন; ডেলিভারিম্যানের সামনে চেক করে তারপর টাকা দিতে পারবেন।';
-    return `${fitReply}\n${trustNote}\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?`;
+    if (row) {
+      const h4Prod = ctx.getProducts().find(p => String(p.id) === 'prod_00953669');
+      if (h4Prod) rememberActiveProduct(senderId, h4Prod);
+      return `${buildVehicleFitmentReply(row)}\n${buildHeadlightConfirmTail()}`;
+    }
+    const faq = findHeadlightFitmentFaq(customerText);
+    if (faq) return formatFitmentFaqReply(senderId, faq);
+    return unknownModelReply;
   }
 
   // ---------------------------------------------------------------------------
@@ -754,7 +809,7 @@ module.exports = function initBotCore(ctx) {
   }
   function buildFollowupText(senderId) {
     const p = findActiveProduct(senderId);
-    if (p) return `${p.name} সম্পর্কে আপনার কোনো প্রশ্ন থাকলে জানাবেন। ছবি, ভিডিও বা ফিটিং সম্পর্কেও জিজ্ঞেস করতে পারেন 😊`;
+    if (p) return `${p.name} সম্পর্কে আপনার কোনো প্রশ্ন থাকলে জানাবেন। ছবি, ভিডিও বা ডেলিভারি সম্পর্কেও জিজ্ঞেস করতে পারেন 😊`;
     return config.FOLLOWUP_MESSAGE;
   }
   async function executeFollowup(senderId) {
@@ -948,14 +1003,14 @@ module.exports = function initBotCore(ctx) {
   }
 
   return {
-    findExactProduct, findBestProductFuzzy, findRelevantProducts, findRelevantFaqs, findBestFaqMatch, catalogProductForUrl,
+    findExactProduct, findBestProductFuzzy, findRelevantProducts, findRelevantFaqs, findBestFaqMatch, findHeadlightFitmentFaq, catalogProductForUrl,
     findActiveProduct, getActiveCategory, rememberActiveProduct, clearActiveProduct, setActiveCategory, getCurrentTopic,
     resolveConversationTopic, syncActiveProductFromReply,
     getProductMediaUrls, getMediaTypes, isLightQualityQuestion, getProductMediaReply,
     markServed, alreadyServedMedia, isMediaOfferLine, customerAskedMediaBefore, sendCurrentMedia,
     rememberVehicleModel, getKnownVehicleCompatibility,
     setPendingVehicleAsk, resolvePendingVehicleAnswer, noteQueuedCustomerText, findVehicleFromSplitMessages, shouldHoldForSplitVehicleMessage, savedRecentVehicleRow,
-    appendSalesQuestion, buildFitmentAnswerWithQuestion,
+    appendSalesQuestion, formatFitmentFaqReply, buildHeadlightConfirmTail, buildFitmentAnswerWithQuestion,
     getOrderDraft, customerHasOrder, isFreeDeliveryProduct, finalizeOrder, handleOrderFlow,
     cancelFollowup, scheduleFollowup, armFollowupTimer, restoreFollowupTasks,
     setGlobalAiPause, handleAdminChatCommand, handlePageEcho
