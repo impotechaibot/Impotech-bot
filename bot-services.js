@@ -226,18 +226,84 @@ function getProductCategoryKey(product) {
 }
 
 // -----------------------------------------------------------------------------
+// Consultative Sales Helpers (Vehicle Type, Colors, Price Objections, 12V Universal)
+// -----------------------------------------------------------------------------
+function isPriceBargainObjection(text = '') {
+  const t = normalizeText(text);
+  return /(?:দাম|টাকা|প্রাইস|price|rate)\s*(?:কি\s*)?(?:একটু\s*)?(?:কমানো|কম\s*রাখা|কম\s*হবে|কমাতে|কমায়ে|কমিয়ে|কমাবেন|বেশি|বেশী)|(?:একটু|কিছু)\s*(?:কম\s*(?:রাখা|রাখেন|হবে|হবেনা|নেওয়া)|ডিসকাউন্ট|ছাড়|ছাড়)|ডিসকাউন্ট\s*(?:আছে|হবে|পাওয়া|পাব|দিবেন)|দাম\s*ফিক্সড|দাম(?:টা)?\s*অনেক\s*বেশি|komano\s*jabe|kom\s*(?:hobe|rakha|rakhben)|discount|last\s*price|fixed\s*price/i.test(t);
+}
+
+function buildPriceBargainReply() {
+  return 'ভাইজান, আমাদের দাম পূর্ব থেকেই নির্ধারিত (Fixed), তাই কমানো সম্ভব না। আমরা সরাসরি চায়না থেকে নিজেরাই ইমপোর্ট করি—লোকাল মার্কেট থেকে কোনো মাল সোর্স করি না।\nঅন্যান্য সেলাররা এই একই মানের লাইট প্রায় দ্বিগুণ দামে বিক্রি করে, কিন্তু আমরা সরাসরি ইমপোর্টার হওয়ায় একদম সর্বনিম্ন দামে দিচ্ছি। সাথে পাচ্ছেন রিপ্লেসমেন্ট ওয়ারেন্টি ও ডেলিভারিম্যানের সামনে ১২V লাইনে জ্বালিয়ে চেক করে নেওয়ার সুবিধা।';
+}
+
+function extractVehicleTypePreference(text = '') {
+  const t = normalizeText(text);
+  if (!t) return null;
+  if (/\b(?:car|private\s*car|pickup|truck|bus|jeep|suv|microbus|hiace)\b|প্রাইভেট\s*কার|প্রাইভেটকার|পিকআপ|ট্রাক|জিপ|মাইক্রোবাস|বড়\s*গাড়ি|বড়\s*গাড়ী|চার\s*চাকা|(?:^|\s)(?:কার|বাস)(?:ের|ে|টা|টি|গুলো)?(?=$|\s|[.,?!।])/i.test(t)) {
+    return 'car_big';
+  }
+  if (/\b(?:bike|motorbike|motorcycle|scooter|ebike|e-bike|cng|auto|rickshaw|van)\b|বাইক(?:ের|ে|টা|টি|গুলো)?|মোটরসাইকেল|মটরসাইকেল|স্কুটার|ই-?বাইক|সিএনজি|অটো(?:\s*রিক্সা|\s*রিকশা)?|মিশুক|ভ্যান|ইজিবাইক|ছোট\s*গাড়ি|ছোট\s*গাড়ি/i.test(t)) {
+    return 'bike_small';
+  }
+  if (/(?:^|\s)(?:গাড়ি|গাড়ী|গাড়ি|vehicle)(?:র|তে|টা|টি|ের|ে)?(?=$|\s|[.,?!।])/i.test(t)) {
+    return 'generic_vehicle';
+  }
+  return null;
+}
+
+function extractAngelWingsColor(text = '') {
+  const t = normalizeText(text);
+  if (!t) return null;
+  const hasWhite = /\bwhite\b|সাদা|হোয়াইট|হোয়াইট/i.test(t);
+  const hasRed = /\bred\b|লাল|রেড/i.test(t);
+  const hasBlue = /\bblue\b|নীল|ব্লু/i.test(t);
+  const count = [hasWhite, hasRed, hasBlue].filter(Boolean).length;
+  if (count !== 1) return null;
+  if (hasWhite) return 'সাদা (White)';
+  if (hasRed) return 'লাল (Red)';
+  return 'নীল (Blue)';
+}
+
+function isUniversal12VFitmentQuestion(text = '', activeCategory = null) {
+  if (!['foglight', 'angelwings'].includes(activeCategory)) return false;
+  const t = normalizeText(text);
+  if (/(?:দাম|মূল্য|price|কত\s*টাকা|বিল|bill|delivery|ডেলিভারি)/i.test(t)) return false;
+  return /(?:ফিট|ফিটিং|লাগবে|লাগানো\s*যাবে|লাগাতে\s*পারব|চলবে|সাপোর্ট|সেট\s*হবে|বসবে|সব\s*(?:বাইক|গাড়ি|গাড়িতে)|১২\s*ভোল্ট|12\s*v|fit|universal|support|compatible)/i.test(t);
+}
+
+function buildUniversal12VFitmentReply(activeCategory, customerState = {}) {
+  if (activeCategory === 'angelwings') {
+    const colorQ = customerState?.preferredColor
+      ? ''
+      : '\nএতে সাদা, লাল ও নীল—এই ৩টি কালার আছে। আপনার বাইকের সাথে মিলিয়ে কোন কালারটি নিতে চাচ্ছেন?';
+    return `জ্বি ভাই, এঞ্জেল উইংস লাইটটি ইউনিভার্সাল স্টাইল (৯V–৪৫V DC, মাত্র ৩W)—বাইক, স্কুটার, সিএনজি, অটো রিকশা বা ভ্যান যেখানেই ১২V ডিসি সাপ্লাই দিতে পারবেন সব জায়গাতেই সাপোর্ট করবে ও ব্যাটারিতে কোনো চাপ পড়বে না।${colorQ}`;
+  }
+  const vehQ = customerState?.vehicleCategory
+    ? ''
+    : '\nআপনি এটি কিসের জন্য নিতে চাচ্ছেন—বাইক/ছোট গাড়ি নাকি কার/পিকআপ/বড় গাড়ি? জানালে ৫ লেন্স নাকি ১২ লেন্স সবচেয়ে ভালো হবে বলে দেব।';
+  return `জ্বি ভাই, আমাদের ফগ লাইটগুলো ইউনিভার্সাল (১২V–৮০V DC)—বাইক, স্কুটার, সিএনজি, অটো রিকশা, ভ্যান, কার বা পিকআপ যেখানেই ১২V ডিসি সাপ্লাই আছে সব গাড়িতেই সহজে ফিট হয়।${vehQ}`;
+}
+
+// -----------------------------------------------------------------------------
 // Orders, Billing, Phone & Address Parsing
 // -----------------------------------------------------------------------------
 const MAX_ORDER_QTY = 50;
 const BANGLISH_ORDER_RE = /\border\s*(?:korte|korbo|kori|dibo|dite|nibo|nite|chai|cai|cacchi|chacchi|chacci|chaichi|korchi|dilam)\b|\b(?:nibo|nebo|kinbo|kinte\s*chai|kinte\s*cai|nite\s*chai|nite\s*cai|nite\s*cacchi|kinte\s*cacchi)\b|অর্ডার\s*(?:করতে\s*)?(?:চাচ্ছি|চাইছি)|(?:নিতে|কিনতে)\s*(?:চাচ্ছি|চাইছি)|অর্ডার\s*(?:দিব|দিবো|দেব|দিচ্ছি)/i;
 const HOWTO_WORDS_RE = /(?:কিভাবে|কীভাবে|কিভাবেই|কোথায়|কোথা\s*থেকে|kivabe|kibhabe|ki\s*vabe|kemne|kemon\s*kore|how\s+(?:to|can|do|should)|where\s+(?:can|to|do))/i;
 const ORDER_WORDS_RE = /(?:অর্ডার|order|ordar|কিনতে|কিনব|কিনবো|কিনি|কেনা|kinbo|kinte|নিতে|নিব|নিবো|buy|purchase)/i;
+const EXPLICIT_ORDER_WORD_RE = /অর্ডার|\border\b|\bordar\b/i;
+const VEHICLE_TYPE_RESPONSE_RE = /(?:বাইক|মোটরসাইকেল|মটরসাইকেল|গাড়ি|গাড়ি|গাড়ী|কার|প্রাইভেট\s*কার|পিকআপ|ট্রাক|বাস|জিপ|স্কুটার|সিএনজি|অটো|ভ্যান|ই-?বাইক|মিশুক|bike|motorcycle|motorbike|car|pickup|truck|bus|jeep|scooter|cng|auto|van)(?:ের|র|ে|তে|টা|টি)?\s*(?:জন্য|জন্যে)\s*(?:নিব|নেব|নিবো|নিতে\s*চাই|নিতে\s*চাচ্ছি|কিনব|কিনতে\s*চাই|লাগবে)?/i;
+const COLOR_ONLY_RESPONSE_RE = /^(?:ভাই(?:জান)?\s*)?(?:সাদা|লাল|নীল|white|red|blue)(?:\s*(?:কালার|রং|color|টা|টি))?(?:\s*(?:নিব|নেব|নিবো|নিতে\s*চাই|নিতে\s*চাচ্ছি|পছন্দ|লাগবে|দেন|দিন))?$/i;
 
 function isExplicitOrderIntent(text = '') {
   const t = normalizeText(text);
   if (/\b(?:korbo|nibo|nebo|kinbo|dibo)\s*na\b|\bna\s*(?:korbo|nibo|nebo)\b/i.test(t)) return false;
   if (/(?:করব|করবো|কিনব|কিনবো|নেব|নিব|নিতে)\s*না|অর্ডার\s*(?:করব|করবো)?\s*না|not\s+(?:buy|order)|don't\s+(?:buy|order)|do not\s+(?:buy|order)/i.test(t)) return false;
   if (/কিভাবে|কীভাবে|কোথায়|কোথা\s*থেকে|how\s+(?:to|can|do)|where\s+(?:can|to|do)/i.test(t) && !/(?:করতে\s*চাই|করে\s*দিন|কনফার্ম|পাঠিয়ে\s*দিন)/i.test(t)) return false;
+  if (!EXPLICIT_ORDER_WORD_RE.test(t)) {
+    if (VEHICLE_TYPE_RESPONSE_RE.test(t) || COLOR_ONLY_RESPONSE_RE.test(t) || looksLikeQuestion(t)) return false;
+  }
   return BANGLISH_ORDER_RE.test(t) || /\b(i want to order|place my order|order this|i will buy|i want to buy|confirm my order|i want this|send it to me)\b|অর্ডার\s*করতে\s*চাই|অর্ডার\s*করব|অর্ডার\s*করবো|অর্ডার\s*দিন|পাঠিয়ে\s*দিন|অর্ডার\s*করে\s*দিন|অর্ডার\s*দিতে\s*চাই|অর্ডার\s*কনফার্ম|কিনতে\s*চাই|কিনব|কিনবো|নিতে\s*চাই|নিব|নেব|কিনে\s*নেব|কিনে\s*নিব/i.test(t);
 }
 function isHowToOrderQuestion(text = '') {
@@ -266,7 +332,7 @@ function looksLikeQuestion(text = '') {
   const t = normalizeText(text);
   if (/[?？]/.test(String(text))) return true;
   if (/(?:^|\s)(?:কি|কী|কত|কেমন|কীভাবে|কিভাবে|কোথায়|কখন|কেন|কোন|কোনটা)(?:\s|$)/.test(t)) return true;
-  return /মোট\s*বিল|বিল\s*কত|ডেলিভারি\s*চার্জ|দাম\s*কত|কত\s*টাকা|কত\s*হবে|\bprice\b|\bbill\b|delivery\s*charge|how\s*much|total\s*cost|পাওয়া\s*যাবে|হবে\s*কি|যাবে\s*কি|আছে\s*কি/i.test(t);
+  return /মোট\s*বিল|বিল\s*কত|ডেলিভারি\s*চার্জ|দাম\s*কত|কত\s*টাকা|কত\s*হবে|\bprice\b|\bbill\b|delivery\s*charge|how\s*much|total\s*cost|পাওয়া\s*যাবে|হবে\s*কি|যাবে\s*কি|আছে\s*কি|ফিট\s*হবে|লাগবে\s*কি/i.test(t);
 }
 const BD_PLACES_BN = ['ঢাকা','গাজীপুর','নারায়ণগঞ্জ','নরসিংদী','মানিকগঞ্জ','মুন্সিগঞ্জ','মুন্সীগঞ্জ','কিশোরগঞ্জ','টাঙ্গাইল','ফরিদপুর','গোপালগঞ্জ','মাদারীপুর','শরীয়তপুর','রাজবাড়ী','চট্টগ্রাম','কক্সবাজার','কুমিল্লা','ব্রাহ্মণবাড়িয়া','চাঁদপুর','ফেনী','নোয়াখালী','লক্ষ্মীপুর','খাগড়াছড়ি','রাঙ্গামাটি','রাঙামাটি','বান্দরবান','রাজশাহী','নাটোর','নওগাঁ','চাঁপাইনবাবগঞ্জ','পাবনা','সিরাজগঞ্জ','বগুড়া','জয়পুরহাট','খুলনা','বাগেরহাট','সাতক্ষীরা','যশোর','ঝিনাইদহ','মাগুরা','নড়াইল','কুষ্টিয়া','চুয়াডাঙ্গা','মেহেরপুর','বরিশাল','ভোলা','পটুয়াখালী','পিরোজপুর','ঝালকাঠি','বরগুনা','সিলেট','মৌলভীবাজার','হবিগঞ্জ','সুনামগঞ্জ','রংপুর','দিনাজপুর','গাইবান্ধা','কুড়িগ্রাম','লালমনিরহাট','নীলফামারী','ঠাকুরগাঁও','পঞ্চগড়','ময়মনসিংহ','জামালপুর','নেত্রকোণা','শেরপুর','মিরপুর','উত্তরা','ধানমন্ডি','সাভার','টঙ্গী','আশুলিয়া','মোহাম্মদপুর','বাড্ডা','যাত্রাবাড়ী','গুলশান','বনানী','মতিঝিল','রামপুরা','খিলগাঁও','বসুন্ধরা','কেরানীগঞ্জ','ভবানীপুর','জয়দেবপুর','কোনাবাড়ি','শ্রীপুর','কালিয়াকৈর'];
 const BD_PLACES_EN = ['dhaka','gazipur','narayanganj','narsingdi','tangail','chattogram','chittagong','sylhet','rajshahi','khulna','barisal','barishal','rangpur','mymensingh','comilla','cumilla','bogra','bogura','jessore','jashore','cox\'s bazar','mirpur','uttara','dhanmondi','savar','tongi','ashulia','mohammadpur','badda','jatrabari','gulshan','banani','motijheel'];
@@ -570,11 +636,11 @@ function productFacts(p) {
   return lines.slice(0, 25).join('\n') || 'অতিরিক্ত স্পেসিফিকেশন ক্যাটালগে নেই';
 }
 const SALES_AND_QUALITY_RULES = `
-৯) বিক্রয়ের আচরণ: প্রশ্নের উত্তর দেওয়ার পর গ্রাহক আগ্রহী মনে হলে একটি ছোট পরবর্তী ধাপ বলুন (ইনবক্সে ঠিকানা ও মোবাইল নম্বর পাঠিয়ে অর্ডার করা)। ক্যাটালগে নেই এমন পণ্য সাজেস্ট করবেন না।
-১০) আপত্তি মোকাবিলা: দাম বেশি মনে হলে দামের সাথে সুবিধা ও ওয়ারেন্টি উল্লেখ করুন; ক্যাটালগের বাইরে কোনো ছাড় বানাবেন না।
+৯) কনসাল্টেটিভ বিক্রয়ের আচরণ (অর্ডার চাপাচাপি নয়): প্রথমে গ্রাহকের প্রশ্নের সঠিক উত্তর দিন। কথায় কথায় ঠিকানা ও মোবাইল নম্বর চাইবেন না। বরং পণ্য অনুযায়ী প্রয়োজনীয় পরামর্শ দিন—যেমন: হেডলাইট হলে বাইক/গাড়ির মডেল জেনে ফিটমেন্ট যাচাই; ফগ লাইট হলে বাইক/ছোট গাড়ি (৫ লেন্স নিরাপদ) নাকি বড় গাড়ি (১২ লেন্স ভালো); এঞ্জেল উইংস হলে পছন্দের কালার (সাদা/লাল/নীল)। গ্রাহক নিজে অর্ডার করতে আগ্রহ দেখালে তবেই ঠিকানা ও মোবাইল নম্বর চাইবেন।
+১০) আপত্তি মোকাবিলা (দাম কমানো): দাম বেশি বা কমানো যাবে কি না বললে ভদ্রভাবে জানান দাম পূর্ব নির্ধারিত (Fixed); আমরা সরাসরি ইমপোর্টার, লোকাল থেকে সোর্স করি না—অন্যরা প্রায় দ্বিগুণ দামে বিক্রি করে; আর সাথে ওয়ারেন্টি ও টেস্ট করে নেওয়ার সুবিধা রয়েছে।
 ১১) মেজাজ: গ্রাহক বিরক্ত বা রাগী হলে ছোট, শান্ত ও ক্ষমাপ্রার্থী ভাষায় উত্তর দিন।
 ১২) নিশ্চয়তা: ক্যাটালগ বা FAQ-এ না থাকা তথ্য অনুমান করবেন না।
-১৩) উত্তরের গঠন: প্রথমে সরাসরি উত্তর, তারপর প্রয়োজনে একটি পরিষ্কার পরবর্তী পদক্ষেপ।
+১৩) উত্তরের গঠন: প্রথমে সরাসরি উত্তর, তারপর প্রয়োজনে পণ্য অনুযায়ী একটি স্বাভাবিক পরামর্শমূলক প্রশ্ন।
 ১৪) একক-পণ্য ও বর্তমান পণ্য: গ্রাহক যে পণ্য সম্পর্কে জিজ্ঞেস করছেন শুধু সেই পণ্যের দাম/তথ্য দেবেন।
 ১৫) সাধারণ টেক্সট: Messenger-এ Markdown দেখায় না; ** বা # ব্যবহার করবেন না।`;
 
@@ -715,6 +781,8 @@ module.exports = {
   scoreRecord, extractUrls, isFacebookLink, splitForMessenger, stripMessengerMarkdown, normalizeMessengerLinks,
   extractStructuredObject, salvageStructuredFields,
   PRODUCT_CATEGORY_RULES, detectCategoryKeys, getCategoryLabel, getExplicitProductCategoryIntent, getProductCategoryKey,
+  isPriceBargainObjection, buildPriceBargainReply, extractVehicleTypePreference, extractAngelWingsColor,
+  isUniversal12VFitmentQuestion, buildUniversal12VFitmentReply,
   MAX_ORDER_QTY, BANGLISH_ORDER_RE, HOWTO_WORDS_RE, ORDER_WORDS_RE, isExplicitOrderIntent, isHowToOrderQuestion, isYes, isNo,
   PHONE_RE, extractPhone, stripPhones, looksLikeQuestion, BD_PLACE_RE, cleanAddress, extractAddress,
   isBillingQuestion, extractQuantity, getDeliveryFee, shortProductName, buildSmartBillReply,
