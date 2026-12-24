@@ -6,7 +6,8 @@ const svc = require('./bot-services');
 
 const {
   normalizeText, banglaSkeleton, tokenFuzzyMatches, tokenize, bnToEnDigits, toBnDigitsSafe, limitToFiveLines, scoreRecord,
-  isFacebookLink, detectCategoryKeys, getExplicitProductCategoryIntent, getProductCategoryKey,
+  isFacebookLink, detectCategoryKeys, getCategoryLabel, getExplicitProductCategoryIntent, getProductCategoryKey,
+  extractAngelWingsColor,
   MAX_ORDER_QTY, isExplicitOrderIntent, isHowToOrderQuestion, isNo,
   extractPhone, stripPhones, looksLikeQuestion, cleanAddress, extractAddress,
   extractQuantity, getDeliveryFee, shortProductName,
@@ -398,7 +399,7 @@ module.exports = function initBotCore(ctx) {
   }
 
   // ---------------------------------------------------------------------------
-  // 3. Vehicle Fitment & Salesman Helpers
+  // 3. Vehicle Fitment & Consultative Sales Helpers
   // ---------------------------------------------------------------------------
   const SALES_CLOSER_RE = /^(?:ধন্যবাদ|থ্যাংকস|থ্যাঙ্ক|thanks?|thank you|ok|okay|ঠিক আছে|আচ্ছা|bye|বাই|আল্লাহ হাফেজ)(?:\s|$)/i;
   const LIGHT_PRODUCT_RE = /লাইট|হেডলাইট|বাল্ব|প্রজেক্টর|ফগ|স্পট|light|lamp|headlight|bulb|projector|led|fog|spot|drl/i;
@@ -541,9 +542,9 @@ module.exports = function initBotCore(ctx) {
       cands.push({ kind: 'variant', key: `variant:${row.id}`, text: row.ask, pending: { kind: 'variant', rowId: row.id, word: fam ? fam.word : '' } });
     }
     if (!product) cands.push({ kind: 'product', key: 'product', text: 'আপনি ঠিক কোন পণ্যটি দেখছেন? পণ্যের নাম বা ছবি পাঠালে আমি দাম, ফিটিং ও সব তথ্য এখনই জানিয়ে দিচ্ছি 📸' });
-    if (!row && lightTopic) cands.push({ kind: 'vehicle', key: 'vehicle', text: `আপনার বাইক বা গাড়ির মডেল ও সাল কত? জানালে আমি এখনই মিলিয়ে বলে দিচ্ছি ${product ? 'এই লাইটটি' : 'লাইটটি'} সরাসরি ফিট হবে কি না 🏍️`, pending: { kind: 'vehicle' } });
+    if (!row && lightTopic && topic.category === 'headlight') cands.push({ kind: 'vehicle', key: 'vehicle', text: `আপনার বাইক বা গাড়ির মডেল ও সাল কত? জানালে আমি এখনই মিলিয়ে বলে দিচ্ছি ${product ? 'এই লাইটটি' : 'লাইটটি'} সরাসরি ফিট হবে কি না 🏍️`, pending: { kind: 'vehicle' } });
     if (product && productHasMedia(product) && !alreadyServedMedia(senderId)) cands.push({ kind: 'media', key: `media:${product.id}`, text: 'লাইটের আলো কেমন হয় তা ভিডিও বা ছবিতে দেখতে চান? 🎥' });
-    if (product) cands.push({ kind: 'order', key: `order:${product.id}`, repeatable: true, text: 'সব ঠিক থাকলে অর্ডার করতে চান? ইনবক্সে সম্পূর্ণ ঠিকানা ও মোবাইল নম্বর পাঠালেই অর্ডার বুক করে দেব! 📦' });
+    if (product) cands.push({ kind: 'order', key: `order:${product.id}`, repeatable: true, text: 'সব ঠিক থাকলে আপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?' });
     cands.push({ kind: 'more', key: 'more', repeatable: true, text: 'আর কোনো মডেল বা পণ্যের তথ্য লাগলে বলুন, আমি এখনই জানিয়ে দিচ্ছি 😊' });
     const allowed = x => (!opts.only || opts.only.includes(x.kind)) && !(opts.exclude || []).includes(x.kind);
     const usable = cands.filter(allowed);
@@ -576,7 +577,9 @@ module.exports = function initBotCore(ctx) {
     }
     const row = directRow || getKnownVehicleCompatibility(senderId, customerText, fitmentContext);
     if (!row) return unknownModelReply;
-    return appendSalesQuestion(senderId, buildVehicleFitmentReply(row), { customerText, vehicleRow: row });
+    const fitReply = buildVehicleFitmentReply(row);
+    const trustNote = 'এতে ৪০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি ও ফ্রি হোম ডেলিভারি পাবেন; ডেলিভারিম্যানের সামনে চেক করে তারপর টাকা দিতে পারবেন।';
+    return `${fitReply}\n${trustNote}\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?`;
   }
 
   // ---------------------------------------------------------------------------
@@ -626,7 +629,8 @@ module.exports = function initBotCore(ctx) {
     if (messageId) { const existing = db.orders.find(o => o.sourceMessageId === messageId); if (existing) return { order: existing, created: false }; }
     const customer = db.customers[id] || {}, product = draft.product;
     const quantity = Math.min(MAX_ORDER_QTY, Math.max(1, Number(draft.quantity) || 1)), unitPrice = Number(product?.price), hasPrice = product?.price !== undefined && product?.price !== null && String(product.price).trim() !== '' && Number.isFinite(unitPrice) && unitPrice >= 0, subtotal = hasPrice ? unitPrice * quantity : null, deliveryFee = isFreeDeliveryProduct(product) ? 0 : getDeliveryFee(draft.address || customer.address || ''), total = subtotal !== null && deliveryFee !== null ? subtotal + deliveryFee : null;
-    const order = { id: 'order_' + crypto.randomUUID(), senderId: id, customerId: id, customerName: customer.name || `Customer ${id.slice(-4)}`, customerPhone: draft.phone || customer.phone || null, customerAddress: draft.address || customer.address || null, productId: product?.id || null, productName: product?.name || null, productPrice: product?.price ?? null, quantity, subtotal, deliveryFee, total, billingCurrency: 'BDT', customerMessage: draft.customerMessage || '', source: 'MESSENGER', sourceMessageId: messageId || null, status: 'PENDING_CONFIRMATION', humanTakeover: true, createdAt: new Date().toISOString() };
+    const selectedColor = draft.color || (getProductCategoryKey(product) === 'angelwings' ? customer.preferredColor : null) || null;
+    const order = { id: 'order_' + crypto.randomUUID(), senderId: id, customerId: id, customerName: customer.name || `Customer ${id.slice(-4)}`, customerPhone: draft.phone || customer.phone || null, customerAddress: draft.address || customer.address || null, productId: product?.id || null, productName: product?.name || null, productPrice: product?.price ?? null, color: selectedColor, quantity, subtotal, deliveryFee, total, billingCurrency: 'BDT', customerMessage: draft.customerMessage || '', source: 'MESSENGER', sourceMessageId: messageId || null, status: 'PENDING_CONFIRMATION', humanTakeover: true, createdAt: new Date().toISOString() };
     db.orders.push(order); ctx.ensureCustomer(id);
     db.customers[id].lastOrderId = order.id; db.customers[id].lastOrderAt = order.createdAt; db.customers[id].phone = order.customerPhone; db.customers[id].address = order.customerAddress;
     cancelFollowup(id); ctx.saveStorage();
@@ -637,15 +641,16 @@ module.exports = function initBotCore(ctx) {
     if (draft.phone) customer.phone = draft.phone;
     if (draft.address) customer.address = draft.address;
     rememberActiveProduct(id, product);
+    const selectedColor = draft.color || (getProductCategoryKey(product) === 'angelwings' ? customer.preferredColor : null) || null;
     const { order, created } = createMessengerOrder(id, {
-      product, quantity: draft.quantity || 1, phone: draft.phone, address: draft.address,
+      product, quantity: draft.quantity || 1, phone: draft.phone, address: draft.address, color: selectedColor,
       customerMessage: (draft.notes || []).join(' | ') || text
     }, messageId);
     delete db.orderDrafts[id]; delete db.pendingHandover[id];
     await ctx.setTakeoverState(id, true, 'Order details received (address + mobile number)');
     if (!created) return true;
     const fee = order.deliveryFee === 0 ? 'ফ্রি' : (order.deliveryFee === null || order.deliveryFee === undefined ? 'ঠিকানা অনুযায়ী' : `${order.deliveryFee} টাকা`);
-    const lines = ['ধন্যবাদ! আপনার অর্ডারের তথ্য পেয়েছি। ✅', `পণ্য: ${shortProductName(product)} × ${order.quantity}`];
+    const lines = ['ধন্যবাদ! আপনার অর্ডারের তথ্য পেয়েছি। ✅', `পণ্য: ${shortProductName(product)}${order.color ? ` (${order.color})` : ''} × ${order.quantity}`];
     if (order.subtotal !== null && order.subtotal !== undefined) lines.push(`মূল্য: ${order.subtotal} টাকা | ডেলিভারি: ${fee}${order.total !== null && order.total !== undefined ? ` | সর্বমোট: ${order.total} টাকা` : ''}`);
     lines.push(`ঠিকানা: ${order.customerAddress}`, `মোবাইল: ${order.customerPhone}`, `আমাদের প্রতিনিধি শীঘ্রই যোগাযোগ করে অর্ডারটি নিশ্চিত করবেন। প্রয়োজনে কল করুন: ${config.HELPLINE}`);
     await ctx.sendFacebookMessage(id, lines.join('\n'), { skipQuickFollowup: true });
@@ -660,9 +665,12 @@ module.exports = function initBotCore(ctx) {
     delete db.pendingHandover[id];
     cancelFollowup(id);
     let draft = getOrderDraft(id);
-    if (!draft) draft = db.orderDrafts[id] = { stage: 'choose_product', startedAt: now, updatedAt: now, productId: null, quantity: null, phone: null, address: null, notes: [], prompts: 0, lastPromptAt: 0 };
+    if (!draft) draft = db.orderDrafts[id] = { stage: 'choose_product', startedAt: now, updatedAt: now, productId: null, quantity: null, phone: null, address: null, color: c.preferredColor || null, notes: [], prompts: 0, lastPromptAt: 0 };
     draft.updatedAt = now;
     const phoneBefore = Boolean(draft.phone);
+
+    const chosenColor = extractAngelWingsColor(customerText);
+    if (chosenColor) { c.preferredColor = chosenColor; draft.color = chosenColor; }
 
     const topic = resolveConversationTopic(customerText, id);
     const product = topic.product || identifyOrderedProduct(id, customerText) || findActiveProduct(id);
@@ -680,6 +688,7 @@ module.exports = function initBotCore(ctx) {
     }
 
     draft.productId = String(product.id); draft.stage = 'awaiting_details';
+    if (!draft.color && getProductCategoryKey(product) === 'angelwings' && c.preferredColor) draft.color = c.preferredColor;
     const qty = extractQuantity(customerText, product);
     if (qty && qty > MAX_ORDER_QTY) { ctx.saveStorage(); await ctx.sendFacebookMessage(id, `আপনি ${qty}টি লিখেছেন—সংখ্যাটি ঠিক আছে কি? কতটি নিতে চান নিশ্চিত করে জানাবেন (১ থেকে ${MAX_ORDER_QTY}-এর মধ্যে)।`); return true; }
     if (qty) draft.quantity = qty;
@@ -710,9 +719,10 @@ module.exports = function initBotCore(ctx) {
     const items = [];
     if (needAddress) items.push('সম্পূর্ণ ঠিকানা (জেলা ও থানা/উপজেলাসহ)');
     if (needPhone) items.push('সচল মোবাইল নম্বর');
-    if (!draft.quantity) items.push(`কতটি নেবেন${productNeedsVariantChoice(product) ? ' এবং পছন্দের কালার/ভ্যারিয়েন্ট' : ''} (না জানালে ১টি ধরা হবে)`);
+    const needsColorAsk = productNeedsVariantChoice(product) && !draft.color;
+    if (!draft.quantity) items.push(`কতটি নেবেন${needsColorAsk ? ' এবং পছন্দের কালার/ভ্যারিয়েন্ট' : ''} (না জানালে ১টি ধরা হবে)`);
     const lines = [
-      `ধন্যবাদ! 😊 আপনি “${shortProductName(product)}”${hasPrice ? ` (দাম ${product.price} টাকা)` : ''} অর্ডার করতে চাচ্ছেন।`,
+      `ধন্যবাদ! 😊 আপনি “${shortProductName(product)}${draft.color ? ` (${draft.color})` : ''}”${hasPrice ? ` (দাম ${product.price} টাকা)` : ''} অর্ডার করতে চাচ্ছেন।`,
       'অর্ডার নিশ্চিত করতে এই তথ্যগুলো এক মেসেজে পাঠান:',
       ...items.map((x, i) => `${toBnDigitsSafe(i + 1)}) ${x}`)
     ];
@@ -744,7 +754,7 @@ module.exports = function initBotCore(ctx) {
   }
   function buildFollowupText(senderId) {
     const p = findActiveProduct(senderId);
-    if (p) return `${p.name} সম্পর্কে আপনার কোনো প্রশ্ন থাকলে জানাবেন। ছবি, ভিডিও বা দাম দেখতে চাইলেও বলতে পারেন।`;
+    if (p) return `${p.name} সম্পর্কে আপনার কোনো প্রশ্ন থাকলে জানাবেন। ছবি, ভিডিও বা ফিটিং সম্পর্কেও জিজ্ঞেস করতে পারেন 😊`;
     return config.FOLLOWUP_MESSAGE;
   }
   async function executeFollowup(senderId) {
@@ -770,7 +780,7 @@ module.exports = function initBotCore(ctx) {
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Chat Control & Page Inbox Echo Handling (Immediate Takeover on Direct Admin Msg)
+  // 5. Chat Control & Page Inbox Echo Handling
   // ---------------------------------------------------------------------------
   function noteChatCommand(source, label) {
     config.chatControlStats.commandsHandled++;
@@ -921,7 +931,6 @@ module.exports = function initBotCore(ctx) {
       }
 
       if (!config.AUTO_TAKEOVER_ON_ADMIN_REPLY || db.isGlobalPaused) return;
-      // Ignore only Facebook's own automated welcome / ad-prompt echoes (Bangla & English)
       if (text && (AUTOMATED_META_ECHO_RE.test(text) || (config.HUMAN_ECHO_IGNORE_RE && config.HUMAN_ECHO_IGNORE_RE.test(text)))) return;
 
       ctx.ensureCustomer(customerId);
@@ -945,7 +954,7 @@ module.exports = function initBotCore(ctx) {
     getProductMediaUrls, getMediaTypes, isLightQualityQuestion, getProductMediaReply,
     markServed, alreadyServedMedia, isMediaOfferLine, customerAskedMediaBefore, sendCurrentMedia,
     rememberVehicleModel, getKnownVehicleCompatibility,
-    resolvePendingVehicleAnswer, noteQueuedCustomerText, findVehicleFromSplitMessages, shouldHoldForSplitVehicleMessage, savedRecentVehicleRow,
+    setPendingVehicleAsk, resolvePendingVehicleAnswer, noteQueuedCustomerText, findVehicleFromSplitMessages, shouldHoldForSplitVehicleMessage, savedRecentVehicleRow,
     appendSalesQuestion, buildFitmentAnswerWithQuestion,
     getOrderDraft, customerHasOrder, isFreeDeliveryProduct, finalizeOrder, handleOrderFlow,
     cancelFollowup, scheduleFollowup, armFollowupTimer, restoreFollowupTasks,
