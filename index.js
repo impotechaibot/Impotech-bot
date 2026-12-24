@@ -1,5 +1,3 @@
-
-```javascript
 /*
  * ImpoTech Messenger Bot — v20.0 (Strict Product Focus + Headlight H4 DB & FAQ Fitment + Delivery Total on All Prices + Universal Angel Wings/Fog Light)
  * Uses ./ai-helper.js, ./bot-services.js, ./bot-routes.js, ./bot-core.js, and ./bot-instructions.md
@@ -1651,4 +1649,4 @@ setInterval(() => {
 }, FOLLOWUP_CHECK_INTERVAL_MS).unref();
 process.on('SIGTERM', async () => { try { await persistChain; if (pool) await pool.end(); } finally { process.exit(0); } });
 process.on('SIGINT', async () => { try { await persistChain; if (pool) await pool.end(); } finally { process.exit(0); } });
-```
+``
