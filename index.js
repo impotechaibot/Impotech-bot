@@ -1,3 +1,5 @@
+
+```javascript
 /*
  * ImpoTech Messenger Bot — v20.0 (Strict Product Focus + Headlight H4 DB & FAQ Fitment + Delivery Total on All Prices + Universal Angel Wings/Fog Light)
  * Uses ./ai-helper.js, ./bot-services.js, ./bot-routes.js, ./bot-core.js, and ./bot-instructions.md
@@ -751,8 +753,7 @@ async function generateAIResponse(customerText, attachments = [], senderId, inco
   const prior = promptHistory.slice(-8).map(x => ({ role: x.role === 'assistant' ? 'assistant' : 'user', content: x.text }));
   const userContent = hasImages ? [{
     type: 'text',
-    text: `বর্তমান গ্রাহক বার্তা: ${query}
-ছবিতে Facebook/সোশ্যাল মিডিয়ার বিজ্ঞাপন বা স্ক্রিনশট থাকলে সেটির ভেতরের আসল পণ্য ও লেখা দেখুন। পণ্যের গঠন, H4 সকেট, গোল প্রজেক্টর লেন্স, বক্সের লেখা (` + '`60W`, `8000LM`, `H4 Mini Projection LED Headlight`' + `) ও LIVE catalog মিলিয়ে সঠিক productId দিন।`
+    text: `বর্তমান গ্রাহক বার্তা: ${query}\nছবিতে Facebook/সোশ্যাল মিডিয়ার বিজ্ঞাপন বা স্ক্রিনশট থাকলে সেটির ভেতরের আসল পণ্য ও লেখা দেখুন। পণ্যের গঠন, H4 সকেট, গোল প্রজেক্টর লেন্স, বক্সের লেখা (60W, 8000LM, H4 Mini Projection LED Headlight) ও LIVE catalog মিলিয়ে সঠিক productId দিন।`
   }, ...imageParts] : query;
 
   const raw = await callOpenRouter(
