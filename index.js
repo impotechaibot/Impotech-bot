@@ -1,5 +1,5 @@
 /*
- * ImpoTech Messenger Bot — v19.0 (Consultative Sales Flow + Non-Pushy Follow-ups + Bangla Phonetic/Fuzzy Match + Vision & Voice)
+ * ImpoTech Messenger Bot — v20.0 (Strict Product Focus + Headlight H4 DB & FAQ Fitment + Delivery Total on All Prices + Universal Angel Wings/Fog Light)
  * Uses ./ai-helper.js, ./bot-services.js, ./bot-routes.js, ./bot-core.js, and ./bot-instructions.md
  */
 'use strict';
@@ -26,8 +26,9 @@ const {
   MAX_ORDER_QTY, isExplicitOrderIntent, isHowToOrderQuestion, isYes, isNo,
   extractPhone, stripPhones, looksLikeQuestion, BD_PLACE_RE, cleanAddress, extractAddress,
   isBillingQuestion, extractQuantity, getDeliveryFee, buildSmartBillReply,
-  VEHICLE_FITMENT_DATA, findVehicleCompatibility, buildVehicleFitmentReply, isVehicleHeadlightFitmentInquiry,
-  extractModelYear, isYearOnlyMessage, vehicleYearInRange, buildVehicleYearReply,
+  VEHICLE_FITMENT_DATA, findIncompatibleHeadlightBike, buildIncompatibleHeadlightReply,
+  findVehicleCompatibility, buildVehicleFitmentReply, isVehicleHeadlightFitmentInquiry,
+  findVehicleFamilyHint, extractModelYear, isYearOnlyMessage, vehicleYearInRange, buildVehicleYearReply,
   productFacts, SALES_AND_QUALITY_RULES
 } = svc;
 
@@ -72,7 +73,6 @@ const MAX_OUTPUT_TOKENS = Math.max(Number(process.env.MAX_OUTPUT_TOKENS) || 900,
 const TRANSCRIPTION_MAX_TOKENS = 1200;
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const MAX_MESSENGER_TEXT_LENGTH = 2000;
-const MAX_AI_LINES = 5;
 const HISTORY_LIMIT = 30;
 const MESSAGE_RETENTION_LIMIT = 20000;
 const MEMORY_RETENTION_DAYS = 20;
@@ -88,7 +88,7 @@ const FOLLOWUP_CHECK_INTERVAL_MS = 60 * 1000;
 const MAX_VOICE_FAILURES_BEFORE_HANDOVER = 2;
 const REPLY_DELAY_MS = (() => {
   const n = Number(process.env.REPLY_DELAY_MS);
-  return process.env.REPLY_DELAY_MS !== undefined && Number.isFinite(n) && n >= 0 ? Math.min(n, 30000) : 600;
+  return process.env.REPLY_DELAY_MS !== undefined && Number.isFinite(n) && n >= 0 ? Math.min(n, 30000) : 1500;
 })();
 const AUTO_REPLY_COMMENTS = process.env.AUTO_REPLY_COMMENTS !== 'false';
 const AUTO_HANDOVER_ON_PHONE_ONLY = process.env.AUTO_HANDOVER_ON_PHONE_ONLY === 'true';
@@ -118,7 +118,7 @@ const LOCAL_CATALOG_PATH = path.join(__dirname, 'catalog.json');
 const LOCAL_CATALOG_BACKUP_PATH = path.join(__dirname, 'catalog.backup.json');
 const LEGACY_DATA_FILE = path.join(__dirname, 'storage_data.json');
 const HANDOVER_MARKER = '[HANDOVER_REQUIRED]';
-const FOLLOWUP_MESSAGE = 'আপনার বাইক বা গাড়ির লাইট ও ফিটিং সম্পর্কে আরও কোনো প্রশ্ন থাকলে জানাতে পারেন—আমি সাহায্য করতে আছি 😊';
+const FOLLOWUP_MESSAGE = 'আপনার বাইক বা গাড়ির লাইট ও ডেলিভারি সম্পর্কে আরও কোনো প্রশ্ন থাকলে জানাতে পারেন—আমি সাহায্য করতে আছি 😊';
 const IMPOTECH_WEBSITE_URL = 'https://www.impotech.shop';
 
 const TWO_STAGE_AI = false;
@@ -319,8 +319,11 @@ function updateCustomerMemory(senderId, customerText) {
   if (!senderId || !text || text.length > 1000) return;
   const id = String(senderId), memory = getCustomerMemory(id), customer = ensureCustomer(id);
   core.resolveConversationTopic(text, id);
-  const knownVehicle = core.rememberVehicleModel(id, text);
-  if (knownVehicle) customer.vehicleModelName = knownVehicle.model;
+  const activeTopic = core.getCurrentTopic(id);
+  if (!activeTopic.category || activeTopic.category === 'headlight') {
+    const knownVehicle = core.rememberVehicleModel(id, text);
+    if (knownVehicle) customer.vehicleModelName = knownVehicle.model;
+  }
   const phone = extractPhone(text);
   if (phone) customer.phone = phone;
   const vehicle = text.match(/(?:আমার|my)\s*(?:বাইক|মোটরসাইকেল|গাড়ি|bike|motorcycle|car)[^।.!?\n]{0,120}/i);
@@ -535,7 +538,7 @@ async function transferToHuman(senderId, reason, customMessage) {
 
 function isPriceQuestion(text = '') { return aiHelper.isPriceQuestionV2(text); }
 function isGenericPriceQuestion(text = '') { return aiHelper.isGenericPriceQuestionV2(text); }
-function getPriceReply(p) { return aiHelper.getPriceReplyV2(p); }
+function getPriceReply(p, opts = {}) { return aiHelper.getPriceReplyV2(p, opts); }
 function isDraftMode() { return evalCapture ? false : (typeof db.settings?.draftMode === 'boolean' ? db.settings.draftMode : process.env.DRAFT_MODE === 'true'); }
 function getRolloutPercent() { const n = Number(db.settings?.rolloutPercent); return Number.isFinite(n) && db.settings?.rolloutPercent !== undefined ? Math.max(0, Math.min(100, n)) : ROLLOUT_PERCENT_ENV; }
 function inRollout(senderId) { const p = getRolloutPercent(); if (p >= 100) return true; const h = crypto.createHash('sha256').update(String(senderId)).digest(); return (h.readUInt32BE(0) % 100) < p; }
@@ -569,11 +572,14 @@ async function claimMessageId(messageId) {
 // Post / Ad / Referral Context Extractor
 // -----------------------------------------------------------------------------
 function extractAttachmentAndReferralContext(event = {}, message = {}) {
-  const texts = [], extraImages = [], urls = [];
+  const texts = [], extraImages = [], urls = [], postIds = [];
   const pushRef = ref => {
     if (!ref || typeof ref !== 'object') return;
     if (ref.ads_context_data?.ad_title) texts.push(ref.ads_context_data.ad_title);
-    if (ref.ads_context_data?.post_id) urls.push(String(ref.ads_context_data.post_id));
+    if (ref.ads_context_data?.post_id) {
+      urls.push(String(ref.ads_context_data.post_id));
+      postIds.push(String(ref.ads_context_data.post_id));
+    }
     if (ref.ads_context_data?.photo_url) extraImages.push({ type: 'image', payload: { url: ref.ads_context_data.photo_url } });
     if (ref.ref && typeof ref.ref === 'string' && ref.ref.length > 2) texts.push(ref.ref);
   };
@@ -602,7 +608,8 @@ function extractAttachmentAndReferralContext(event = {}, message = {}) {
   return {
     extraText: [...new Set(texts.map(x => String(x || '').trim()).filter(Boolean))].join('\n'),
     extraImages: extraImages.slice(0, 2),
-    urls: [...new Set(urls.filter(Boolean))]
+    urls: [...new Set(urls.filter(Boolean))],
+    postIds: [...new Set(postIds.filter(Boolean))]
   };
 }
 
@@ -688,15 +695,21 @@ function buildSystemPrompt(relevantProducts, relevantFaqs, history, memoryContex
 
   return `আপনি ImpoTech BD ফেসবুক পেজের একজন দক্ষ ও আন্তরিক বিক্রয়কর্মী (Consultative Sales Advisor)।
 হেল্পলাইন: ${HELPLINE}; WhatsApp: ${WHATSAPP_NUMBER}; ঠিকানা: ভাওয়াল গড়, ভবানীপুর, জয়দেবপুর, গাজীপুর।
-ডেলিভারি: গাজীপুরে ৫০ টাকা, বাইরে ১০০ টাকা (ক্যাশ অন ডেলিভারি—অগ্রিম লাগে না; শুধু H4 LED মিনি প্রজেক্টর হেডলাইটে ফ্রি ডেলিভারি)।
+ডেলিভারি ও মোট দাম:
+- H4 LED মিনি প্রজেক্টর হেডলাইট (১০৯৯ টাকা): সারাদেশে ফ্রি হোম ডেলিভারি (সর্বমোট ১০৯৯ টাকা)।
+- ৫ লেন্স ফগ লাইট (৪৫০ টাকা): গাজীপুরে ৫০ টাকা (মোট ৫০০ টাকা), বাইরে ১০০ টাকা (মোট ৫৫০ টাকা)।
+- ১২ লেন্স ফগ লাইট (৭৫০ টাকা): গাজীপুরে ৫০ টাকা (মোট ৮০০ টাকা), বাইরে ১০০ টাকা (মোট ৮৫০ টাকা)।
+- এঞ্জেল উইংস (৬৫০ টাকা জোড়া): গাজীপুরে ৫০ টাকা (মোট ৭০০ টাকা), বাইরে ১০০ টাকা (মোট ৭৫০ টাকা)।
+- সব পণ্য ক্যাশ অন ডেলিভারি (অগ্রিম লাগে না, হাতে পেয়ে ১২V-এ টেস্ট করে টাকা দেওয়া যায়)।
+
 কঠোর নিয়ম:
-১) কথায় কথায় অর্ডার না চাওয়া: প্রথম মেসেজে বা প্রতিটি উত্তরের শেষে অযথা “ঠিকানা ও মোবাইল নম্বর পাঠান” লিখবেন না। আগে গ্রাহকের প্রশ্ন বুঝে উত্তর দিন এবং পণ্যের মান/ওয়ারেন্টি/টেস্ট সুবিধার মাধ্যমে বিশ্বাসযোগ্যতা তৈরি করুন। গ্রাহক নিজে অর্ডার করতে চাইলে বা নিশ্চিত হওয়ার পর “হ্যাঁ” বললেই শুধু ইনবক্সে ঠিকানা (জেলা ও থানা/উপজেলাসহ) ও মোবাইল নম্বর পাঠাতে বলুন। কোনো ওয়েবসাইট লিংক দেবেন না।
-২) পণ্য অনুযায়ী পরামর্শ:
-- হেডলাইট (H4): সব বাইকে ফিট হয় না; তাই বাইক নাকি গাড়ির জন্য নেবেন এবং সঠিক মডেল নাম্বার কত তা জেনে ফিটমেন্ট যাচাই করুন।
-- ফগ লাইট (৫ ও ১২ লেন্স): ইউনিভার্সাল ১২V ডিসি; বাইক/ছোট গাড়ির জন্য ৫ লেন্স (৪৫০ টাকা) সবচেয়ে নিরাপদ, আর কার/পিকআপ/ট্রাক/বড় গাড়ির জন্য ১২ লেন্স (৭৫০ টাকা) সবচেয়ে ভালো।
-- এঞ্জেল উইংস: ইউনিভার্সাল ১২V ডিসি; সাদা, লাল ও নীল কালার আছে—বাইকের রঙের সাথে মিলিয়ে কোন কালার পছন্দ জানতে চান এবং স্টক নিশ্চিত করুন।
+১) একক-পণ্য ফোকাস: গ্রাহক যে পণ্য নিয়ে কথা বলছেন শুধু সেই পণ্য থেকেই সেল জেনারেট করুন। হেডলাইটের গ্রাহককে কখনো ফগ লাইট সাজেস্ট করবেন না—শুধুমাত্র যদি তার বাইকে H4 হেডলাইট ফিট না হয় (যেমন সিলড LED হেডলাইট), কেবল তখনই ফগ লাইট সাজেস্ট করুন।
+২) দাম বলার নিয়ম: দাম বলার সময় অবশ্যই পণ্যের দামের সাথে ডেলিভারি চার্জ ও সর্বমোট টাকা উল্লেখ করুন। কথায় কথায় ঠিকানা ও মোবাইল নম্বর চাইবেন না। কোনো ওয়েবসাইট লিংক দেবেন না।
+৩) পণ্য অনুযায়ী পরামর্শ:
+- হেডলাইট (H4): শুধুমাত্র হেডলাইটের ক্ষেত্রেই বাইক/গাড়ির মডেল নাম্বার জেনে ফিটমেন্ট যাচাই করুন।
+- ফগ লাইট: ইউনিভার্সাল ১২V ডিসি; শুধু বাইক/ছোট গাড়ি (৫ লেন্স নিরাপদ) নাকি বড় গাড়ি (১২ লেন্স ভালো) জানতে চান—বাইকের নির্দিষ্ট মডেল নাম্বার চাইবেন না।
+- এঞ্জেল উইংস: ইউনিভার্সাল ১২V ডিসি, সব বাইকে ফিট হয়; কখনোই বাইকের মডেল জানতে চাইবেন না। সাদা/লাল/নীল কালার থেকে পছন্দ জানতে চান (যদি গ্রাহক ইতিমধ্যেই কালার বলে দেয় তবে আর জিজ্ঞেস করবেন না)।
 - দাম কমানোর অনুরোধ: দাম পূর্ব নির্ধারিত (Fixed), সরাসরি চায়না থেকে ইমপোর্ট করি (লোকাল সোর্স নয়), অন্যরা প্রায় দ্বিগুণ দামে বিক্রি করে।
-৩) ক্যাটালগ-নির্ভরতা: ক্যাটালগ ও LIVE catalog choices-এর বাইরে কোনো দাম বা ফিচার বানাবেন না। বাংলা বানানে ভুল বুঝে সঠিক পণ্য বলুন। OUT_OF_STOCK হলে স্পষ্ট জানান।
 ৪) ভাষা ও গতি: গ্রাহক যেভাবে লিখবেন (বাংলা, English বা Banglish), সেই ভঙ্গিতে সর্বোচ্চ ৪-৫ ছোট লাইনে উত্তর দিন। অযথা ${HANDOVER_MARKER} লিখবেন না।
 
 বর্তমান আলোচ্য বিষয়:\n${topicContext}\n\nগ্রাহক মেমোরি:\n${memoryContext}\n\nপ্রাসঙ্গিক পণ্য:\n${productContext}\n\nFAQ:\n${faqContext}\n\nকথোপকথন:\n${historyContext}${facts}\n${inboxSalesRules}${learned}${extraInstr ? `\n\nঅতিরিক্ত নির্দেশনা:\n${extraInstr}` : ''}`;
@@ -810,10 +823,7 @@ async function generateAIResponse(customerText, attachments = [], senderId, inco
     saveStorage();
   }
   if (!reply && selectedProduct) {
-    const out = String(selectedProduct.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK';
-    reply = out
-      ? `এটি আমাদের ${selectedProduct.name} (${selectedProduct.price} টাকা), তবে এটি বর্তমানে স্টকে নেই।`
-      : `এটি আমাদের ${selectedProduct.name}। এর দাম ${selectedProduct.price} টাকা এবং স্টকে আছে ✅।`;
+    reply = getPriceReply(selectedProduct, { freeDelivery: core.isFreeDeliveryProduct(selectedProduct) }) || `এটি আমাদের ${selectedProduct.name}।`;
   }
   return limitToFiveLines(reply);
 }
@@ -836,18 +846,31 @@ function isCriticalHandoverQuestion(text = '') {
   return /প্রতারণা|fraud|scam|আইনগত ব্যবস্থা|legal action|মামলা|মারাত্মক দুর্ঘটনা|serious injury|আগুন লেগেছে|fire hazard|ব্যাটারি বিস্ফোরণ|battery exploded|চার্জে আগুন|payment deducted twice|দুইবার টাকা কাটা|ভুল পেমেন্ট|টাকা কেটে নিয়েছে/i.test(String(text || '').normalize('NFKC'));
 }
 
+function inferCategoryFromBotText(botText = '') {
+  const t = normalizeText(botText);
+  if (!t) return null;
+  if (/এঞ্জেল\s*উইংস|ঈগল\s*লাইট|ডানা\s*লাইট|angel\s*wings|সাদা,\s*লাল\s*ও\s*নীল/.test(t)) return 'angelwings';
+  if (/ফগ\s*লাইট|৫\s*লেন্স|১২\s*লেন্স|5\s*lens|12\s*lens/.test(t)) return 'foglight';
+  if (/হেডলাইট|হেড\s*লাইট|\bh4\b|এইচ\s*৪|ফিটমেন্ট\s*চেক|মডেল\s*নাম্বার/.test(t)) return 'headlight';
+  return null;
+}
+
 // -----------------------------------------------------------------------------
-// Main Customer Message Pipeline (Consultative Sales Flow)
+// Main Customer Message Pipeline
 // -----------------------------------------------------------------------------
 async function processCustomerMessage(senderId, text, attachments = [], messageId = null, extraCtx = {}) {
   const id = String(senderId), customerText = String(text || '').normalize('NFKC').trim();
   if (getTakeoverState(id)) return;
   try {
-    const combinedContextSeed = [customerText, extraCtx.extraText || ''].filter(Boolean).join('\n');
+    let adPostCaption = '';
+    if (Array.isArray(extraCtx.postIds) && extraCtx.postIds.length && !extraCtx.extraText) {
+      adPostCaption = await fetchPostCaption(extraCtx.postIds[0]);
+    }
+    const combinedContextSeed = [customerText, extraCtx.extraText || '', adPostCaption].filter(Boolean).join('\n');
     const incomingUrls = [...extractUrls(combinedContextSeed), ...(extraCtx.urls || [])];
     const linkedProducts = [...new Map(incomingUrls.map(url => core.catalogProductForUrl(url)).filter(Boolean).map(p => [String(p.id), p])).values()];
     if (linkedProducts.length === 1) core.rememberActiveProduct(id, linkedProducts[0]);
-    else if (extraCtx.extraText) core.resolveConversationTopic(extraCtx.extraText, id);
+    else if (extraCtx.extraText || adPostCaption) core.resolveConversationTopic([extraCtx.extraText, adPostCaption].filter(Boolean).join('\n'), id);
     core.resolveConversationTopic(customerText, id);
 
     if (db.pendingHandover[id] && !db.pendingHandover[id].orderDraft) {
@@ -898,12 +921,39 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
       return;
     }
 
-    const topicNow = core.getCurrentTopic(id);
-    const activeCat = topicNow.category;
+    let topicNow = core.getCurrentTopic(id);
+    let activeCat = topicNow.category;
+    if (!activeCat && !hasIncomingImage) {
+      const inferred = inferCategoryFromBotText(lastBotText);
+      if (inferred) {
+        activeCat = inferred;
+        core.setActiveCategory(id, inferred);
+        if (inferred === 'headlight') {
+          const h4 = products.find(p => String(p.id) === 'prod_00953669');
+          if (h4) { core.rememberActiveProduct(id, h4); topicNow = core.getCurrentTopic(id); }
+        } else if (inferred === 'angelwings') {
+          const aw = products.find(p => String(p.id) === 'prod_21125110');
+          if (aw) { core.rememberActiveProduct(id, aw); topicNow = core.getCurrentTopic(id); }
+        }
+      }
+    }
+
+    // Save Angel Wings color immediately if customer mentioned a color (e.g. "লালটা কত টাকা পরবে")
+    let justPickedColor = null;
+    if (!hasIncomingImage && (topicNow.product?.id === 'prod_21125110' || activeCat === 'angelwings')) {
+      justPickedColor = extractAngelWingsColor(customerText);
+      if (justPickedColor) {
+        customerRecord.preferredColor = justPickedColor;
+        const awProd = products.find(p => String(p.id) === 'prod_21125110') || topicNow.product;
+        if (awProd) core.rememberActiveProduct(id, awProd);
+        saveStorage();
+      }
+    }
+
     const nudgeOpts = (prod = null, cat = null) => ({
       customerText,
       activeProduct: prod || core.findActiveProduct(id),
-      activeCategory: cat || core.getCurrentTopic(id).category,
+      activeCategory: cat || core.getCurrentTopic(id).category || activeCat,
       hasOrderDraft: Boolean(core.getOrderDraft(id)),
       customerState: customerRecord
     });
@@ -944,21 +994,71 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
       }
     }
 
+    // Headlight Bike/Car Model Resolution (Pending Ask, Active Headlight Topic, or Split Vehicle Message)
+    const awaitingModel = Boolean(customerRecord.pendingVehicleAsk) || activeCat === 'headlight' || /(?:মডেল|ফিটমেন্ট\s*চেক)/i.test(lastBotText);
     if (!hasIncomingImage && !isPriceQuestion(customerText) && !isBillingQuestion(customerText) && !/(?:ডেলিভারি|ডিলিভারি|delivery|ওয়ারেন্টি|warranty)/i.test(customerText)) {
-      const answeredRow = core.resolvePendingVehicleAnswer(id, customerText);
-      if (answeredRow) {
-        const fitMsg = `${buildVehicleFitmentReply(answeredRow)}\nএতে ৪০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি ও ফ্রি হোম ডেলিভারি পাবেন; ডেলিভারিম্যানের সামনে চেক করে তারপর টাকা দিতে পারবেন।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?`;
-        await sendFacebookMessage(id, fitMsg);
-        return;
+      const pendingAns = core.resolvePendingVehicleAnswer(id, customerText);
+      if (pendingAns) {
+        if (pendingAns.incompatibleBike) {
+          core.clearActiveProduct(id);
+          core.setActiveCategory(id, 'foglight');
+          await sendFacebookMessage(id, buildIncompatibleHeadlightReply(pendingAns.incompatibleBike));
+          return;
+        }
+        if (pendingAns.faq) {
+          await sendFacebookMessage(id, core.formatFitmentFaqReply(id, pendingAns.faq));
+          return;
+        }
+        if (pendingAns.row) {
+          const h4 = products.find(p => String(p.id) === 'prod_00953669');
+          if (h4) core.rememberActiveProduct(id, h4);
+          await sendFacebookMessage(id, `${buildVehicleFitmentReply(pendingAns.row)}\n${core.buildHeadlightConfirmTail()}`);
+          return;
+        }
       }
-      const splitVehicle = core.findVehicleFromSplitMessages(id, customerText);
+
+      if (awaitingModel) {
+        const incomp = findIncompatibleHeadlightBike(customerText);
+        if (incomp) {
+          delete customerRecord.pendingVehicleAsk;
+          core.clearActiveProduct(id);
+          core.setActiveCategory(id, 'foglight');
+          await sendFacebookMessage(id, buildIncompatibleHeadlightReply(incomp));
+          return;
+        }
+        const directRow = findVehicleCompatibility(customerText);
+        if (directRow) {
+          delete customerRecord.pendingVehicleAsk;
+          core.rememberVehicleModel(id, customerText);
+          const h4 = products.find(p => String(p.id) === 'prod_00953669');
+          if (h4) core.rememberActiveProduct(id, h4);
+          await sendFacebookMessage(id, `${buildVehicleFitmentReply(directRow)}\n${core.buildHeadlightConfirmTail()}`);
+          return;
+        }
+        const famHint = findVehicleFamilyHint(customerText);
+        if (famHint && customerText.length <= 45) {
+          core.setPendingVehicleAsk(id, { kind: 'family', word: famHint.word });
+          await sendFacebookMessage(id, `${famHint.ask}\nসঠিক মডেলটা জানালে আমি এখনই মিলিয়ে বলে দিচ্ছি H4 হেডলাইটটি আপনার বাইকে সরাসরি ফিট হবে কি না 🏍️`);
+          return;
+        }
+        const faqFit = core.findHeadlightFitmentFaq(customerText);
+        if (faqFit && customerText.length <= 80) {
+          delete customerRecord.pendingVehicleAsk;
+          await sendFacebookMessage(id, core.formatFitmentFaqReply(id, faqFit));
+          return;
+        }
+      }
+
+      const splitVehicle = (!activeCat || activeCat === 'headlight') ? core.findVehicleFromSplitMessages(id, customerText) : null;
       if (splitVehicle) {
         delete customerRecord.pendingVehicleAsk;
         core.rememberVehicleModel(id, splitVehicle.text);
-        const fitMsg = `${buildVehicleFitmentReply(splitVehicle.row)}\nএতে ৪০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি ও ফ্রি হোম ডেলিভারি পাবেন; ডেলিভারিম্যানের সামনে চেক করে তারপর টাকা দিতে পারবেন।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?`;
-        await sendFacebookMessage(id, fitMsg);
+        const h4 = products.find(p => String(p.id) === 'prod_00953669');
+        if (h4) core.rememberActiveProduct(id, h4);
+        await sendFacebookMessage(id, `${buildVehicleFitmentReply(splitVehicle.row)}\n${core.buildHeadlightConfirmTail()}`);
         return;
       }
+
       if (isYearOnlyMessage(customerText)) {
         const yearRow = core.savedRecentVehicleRow(id), modelYear = extractModelYear(customerText);
         if (yearRow && modelYear) {
@@ -966,7 +1066,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
           const yearReply = buildVehicleYearReply(yearRow, modelYear);
           const outMsg = vehicleYearInRange(yearRow, modelYear) === false
             ? yearReply
-            : `${yearReply}\nএতে ৪০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি ও ফ্রি হোম ডেলিভারি পাবেন।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?`;
+            : `${yearReply}\n${core.buildHeadlightConfirmTail()}`;
           await sendFacebookMessage(id, outMsg);
           return;
         }
@@ -976,34 +1076,56 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
     // Price Bargain Objection (Direct Importer + Fixed Price Trust Script)
     if (!hasIncomingImage && isPriceBargainObjection(customerText)) {
       const priceProd = core.findExactProduct(customerText) || core.findActiveProduct(id);
-      const priceLine = (isPriceQuestion(customerText) && priceProd) ? (getPriceReply(priceProd) || '') : '';
+      const priceLine = (isPriceQuestion(customerText) && priceProd)
+        ? (getPriceReply(priceProd, { preferredColor: justPickedColor, freeDelivery: core.isFreeDeliveryProduct(priceProd) }) || '')
+        : '';
       const bargainMsg = priceLine ? `${priceLine}\n\n${buildPriceBargainReply()}` : buildPriceBargainReply();
       await sendFacebookMessage(id, bargainMsg);
       return;
     }
 
-    // Angel Wings Color Variant Selection
-    if (!hasIncomingImage && (topicNow.product?.id === 'prod_21125110' || activeCat === 'angelwings') && !isPriceQuestion(customerText) && !isBillingQuestion(customerText) && !/(?:ডেলিভারি|delivery|ওয়ারেন্টি|warranty)/i.test(customerText)) {
-      const pickedColor = extractAngelWingsColor(customerText);
-      if (pickedColor) {
-        customerRecord.preferredColor = pickedColor;
-        const awProd = products.find(p => String(p.id) === 'prod_21125110') || topicNow.product;
-        if (awProd) core.rememberActiveProduct(id, awProd);
-        saveStorage();
-        await sendFacebookMessage(id, `ঠিক আছে ভাইজান, ${pickedColor} কালারটি আমাদের কাছে স্টকে আছে—সমস্যা নেই, নিতে পারবেন! ✅\nমোটরসাইকেল এঞ্জেল উইংসের দাম ৬৫০ টাকা (১ জোড়া / ২ পিস), সম্পূর্ণ ওয়াটারপ্রুফ, ১২V সব বাইক/স্কুটার/অটোতে চলে ও ৭ দিনের চেক ওয়ারেন্টি আছে। ক্যাশ অন ডেলিভারিতে হাতে পেয়ে চেক করে টাকা দিতে পারবেন।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আর কিছু জানার আছে?`);
-        return;
-      }
+    // Angel Wings Color Variant Selection (Pure color pick without price question)
+    if (!hasIncomingImage && justPickedColor && !isPriceQuestion(customerText) && !isBillingQuestion(customerText) && !/(?:ডেলিভারি|delivery|ওয়ারেন্টি|warranty)/i.test(customerText)) {
+      const awProd = products.find(p => String(p.id) === 'prod_21125110') || topicNow.product;
+      const priceDelivery = awProd ? getPriceReply(awProd, { preferredColor: justPickedColor }) : `${justPickedColor} কালারটি স্টকে আছে ✅। দাম ৬৫০ টাকা (গাজীপুরে ডেলিভারি ৫০ টাকা -> মোট ৭০০ টাকা, বাইরে ১০০ টাকা -> মোট ৭৫০ টাকা)।`;
+      await sendFacebookMessage(id, `${priceDelivery}\nএটি সম্পূর্ণ ওয়াটারপ্রুফ, ১২V সব বাইক/স্কুটার/অটোতে সহজেই ফিট হয় ও ৭ দিনের চেক ওয়ারেন্টি রয়েছে।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আর কিছু জানার আছে?`);
+      return;
     }
 
-    // Fog Light Vehicle Size Recommendation (5 Lens for bike/small vs 12 Lens for car/pickup/truck)
-    if (!hasIncomingImage && (activeCat === 'foglight' || ['prod_24223966', 'prod_48703825'].includes(topicNow.product?.id)) && !isPriceQuestion(customerText) && !isBillingQuestion(customerText) && !isUniversal12VFitmentQuestion(customerText, 'foglight') && customerText.length <= 120 && !core.getMediaTypes(customerText).length && !core.isLightQualityQuestion(customerText) && !/(?:ডেলিভারি|delivery|ওয়ারেন্টি|warranty)/i.test(customerText)) {
+    // Universal 12V Fitment Reassurance for Angel Wings & Fog Light (Never ask bike model!)
+    if (!hasIncomingImage && isUniversal12VFitmentQuestion(customerText, activeCat)) {
+      if (activeCat === 'foglight') {
+        const vehPref = extractVehicleTypePreference(customerText);
+        if (vehPref === 'bike_small') {
+          customerRecord.vehicleCategory = 'bike_small';
+          const fiveLens = products.find(p => String(p.id) === 'prod_24223966');
+          if (fiveLens && !topicNow.product) core.rememberActiveProduct(id, fiveLens);
+          saveStorage();
+          await sendFacebookMessage(id, 'জ্বি ভাই, সব বাইক/গাড়িতে (১২V ডিসি) ইউনিভার্সাল ফিট হয়। বাইক বা ছোট গাড়ির জন্য আমাদের ৫ লেন্স ফগ লাইটটি (৪৫০ টাকা, ২০W) সবচেয়ে নিরাপদ ও উপযোগী—গাজীপুরে ডেলিভারি ৫০ টাকা (মোট ৫০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৫৫০ টাকা), সাথে ২০০ দিনের ওয়ারেন্টি।\nআপনার আর কিছু জানার আছে, নাকি ৫ লেন্সটি অর্ডার করতে চাচ্ছেন?');
+          return;
+        }
+        if (vehPref === 'car_big') {
+          customerRecord.vehicleCategory = 'car_big';
+          const twelveLens = products.find(p => String(p.id) === 'prod_48703825');
+          if (twelveLens && !topicNow.product) core.rememberActiveProduct(id, twelveLens);
+          saveStorage();
+          await sendFacebookMessage(id, 'জ্বি ভাই, সব ১২V গাড়িতে ইউনিভার্সাল ফিট হয়। কার, পিকআপ, ট্রাক বা বড় গাড়ির জন্য আমাদের ১২ লেন্স ফগ লাইটটি (৭৫০ টাকা, ৪০W, ৮০০০–৮৫০০ লুমেন) সবচেয়ে ভালো ও পাওয়ারফুল—গাজীপুরে ডেলিভারি ৫০ টাকা (মোট ৮০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৮৫০ টাকা)।\nআপনার আর কিছু জানার আছে, নাকি ১২ লেন্সটি অর্ডার করতে চাচ্ছেন?');
+          return;
+        }
+      }
+      await sendFacebookMessage(id, buildUniversal12VFitmentReply(activeCat, customerRecord));
+      return;
+    }
+
+    // Fog Light Vehicle Size Recommendation (Only when activeCat is foglight!)
+    if (!hasIncomingImage && (activeCat === 'foglight' || ['prod_24223966', 'prod_48703825'].includes(topicNow.product?.id)) && !isPriceQuestion(customerText) && !isBillingQuestion(customerText) && customerText.length <= 120 && !core.getMediaTypes(customerText).length && !core.isLightQualityQuestion(customerText) && !/(?:ডেলিভারি|delivery|ওয়ারেন্টি|warranty)/i.test(customerText)) {
       const vehPref = extractVehicleTypePreference(customerText);
       if (vehPref === 'bike_small') {
         customerRecord.vehicleCategory = 'bike_small';
         const fiveLens = products.find(p => String(p.id) === 'prod_24223966');
         if (fiveLens && !topicNow.product) core.rememberActiveProduct(id, fiveLens);
         saveStorage();
-        await sendFacebookMessage(id, 'বাইক বা ছোট গাড়ির জন্য আমাদের ৫ লেন্স ফগ লাইটটি (৪৫০ টাকা, ২০W) সবচেয়ে নিরাপদ ও উপযোগী—ব্যাটারিতে বাড়তি চাপ পড়ে না এবং আলো অনেক দূর পর্যন্ত যায়। (চাইলে ১২ লেন্সও লাগাতে পারেন, তবে ছোট গাড়িতে ৫ লেন্সই সেরা; আর ১২V সাপ্লাই থাকলে সব গাড়িতেই ফিট হয়)।\nএতে সাদা ও হলুদ ডুয়াল কালার, IP67 ওয়াটারপ্রুফ এবং ২০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি রয়েছে। আপনার আর কিছু জানার আছে, নাকি ৫ লেন্সটি অর্ডার করতে চাচ্ছেন?');
+        await sendFacebookMessage(id, 'বাইক বা ছোট গাড়ির জন্য আমাদের ৫ লেন্স ফগ লাইটটি (৪৫০ টাকা, ২০W) সবচেয়ে নিরাপদ ও উপযোগী—গাজীপুরে ডেলিভারি ৫০ টাকা (মোট ৫০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৫৫০ টাকা), সাথে IP67 ওয়াটারপ্রুফ ও ২০০ দিনের ওয়ারেন্টি।\nআপনার আর কিছু জানার আছে, নাকি ৫ লেন্সটি অর্ডার করতে চাচ্ছেন?');
         return;
       }
       if (vehPref === 'car_big') {
@@ -1011,7 +1133,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
         const twelveLens = products.find(p => String(p.id) === 'prod_48703825');
         if (twelveLens && !topicNow.product) core.rememberActiveProduct(id, twelveLens);
         saveStorage();
-        await sendFacebookMessage(id, 'কার, পিকআপ, ট্রাক বা বড় গাড়ির জন্য আমাদের ১২ লেন্স ফগ লাইটটি (৭৫০ টাকা, ৪০W, ৮০০০–৮৫০০ লুমেন) সবচেয়ে ভালো ও পাওয়ারফুল হবে! ৫ লেন্স মূলত বাইক বা ছোট গাড়ির জন্য—বড় গাড়িতে ১২ লেন্সই সেরা পারফরম্যান্স দেয়।\nযেকোনো ১২V ডিসি সাপ্লাইয়ে এটি সহজেই ফিট হয় এবং IP67 ওয়াটারপ্রুফ। আপনার আর কিছু জানার আছে, নাকি ১২ লেন্সটি অর্ডার করতে চাচ্ছেন?');
+        await sendFacebookMessage(id, 'কার, পিকআপ, ট্রাক বা বড় গাড়ির জন্য আমাদের ১২ লেন্স ফগ লাইটটি (৭৫০ টাকা, ৪০W, ৮০০০–৮৫০০ লুমেন) সবচেয়ে ভালো ও পাওয়ারফুল! গাজীপুরে ডেলিভারি ৫০ টাকা (মোট ৮০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৮৫০ টাকা)।\nআপনার আর কিছু জানার আছে, নাকি ১২ লেন্সটি অর্ডার করতে চাচ্ছেন?');
         return;
       }
       if (vehPref === 'generic_vehicle') {
@@ -1020,20 +1142,14 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
       }
     }
 
-    // Universal 12V Fitment Reassurance for Fog Light & Angel Wings
-    if (!hasIncomingImage && isUniversal12VFitmentQuestion(customerText, activeCat)) {
-      await sendFacebookMessage(id, buildUniversal12VFitmentReply(activeCat, customerRecord));
-      return;
-    }
-
-    // Headlight Generic Vehicle-Type Reply without Model Name
-    if (!hasIncomingImage && activeCat === 'headlight' && !isPriceQuestion(customerText) && !isBillingQuestion(customerText) && !findVehicleCompatibility(customerText) && !core.getMediaTypes(customerText).length && !core.isLightQualityQuestion(customerText) && !/(?:ডেলিভারি|delivery|ওয়ারেন্টি|warranty)/i.test(customerText) && customerText.length <= 100) {
+    // Headlight Generic Vehicle-Type Reply without Model Name (Fixes "Bike" in Screenshot 1!)
+    if (!hasIncomingImage && activeCat === 'headlight' && !isPriceQuestion(customerText) && !isBillingQuestion(customerText) && !core.getMediaTypes(customerText).length && !core.isLightQualityQuestion(customerText) && !/(?:ডেলিভারি|delivery|ওয়ারেন্টি|warranty)/i.test(customerText) && customerText.length <= 100) {
       const vehPref = extractVehicleTypePreference(customerText);
       if (vehPref) {
         customerRecord.vehicleCategory = vehPref;
         core.setPendingVehicleAsk(id, { kind: 'vehicle' });
         saveStorage();
-        await sendFacebookMessage(id, 'ঠিক আছে ভাই! আপনার বাইক বা গাড়ির সঠিক মডেল নাম্বারটা একটু বলবেন? (যেমন: Pulsar 150, FZS V2, Apache RTR 160 2V, বা Toyota Corolla)—কারণ সব বাইকে H4 হেডলাইট ফিট হয় না, মডেল জানালে আমি মিলিয়ে নিশ্চিত করে বলে দিচ্ছি 😊');
+        await sendFacebookMessage(id, 'ঠিক আছে ভাই! আপনার বাইক বা গাড়ির সঠিক মডেল নাম্বারটা একটু বলবেন? (যেমন: Pulsar 150, Discover 125, FZS V2, বা Toyota Corolla)—কারণ সব বাইকে H4 হেডলাইট ফিট হয় না, মডেল জানালে আমি মিলিয়ে নিশ্চিত করে বলে দিচ্ছি 😊');
         return;
       }
     }
@@ -1047,21 +1163,31 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
       return;
     }
 
-    const fitmentContext = [getRecentConversationText(id, customerText), extraCtx.extraText || '', db.customers[id]?.vehicleModelName || '', db.customers[id]?.activeProductName || ''].filter(Boolean).join('\n');
-    if (isVehicleHeadlightFitmentInquiry(customerText, fitmentContext, core.getCurrentTopic(id).category)) {
+    const fitmentContext = [getRecentConversationText(id, customerText), extraCtx.extraText || '', adPostCaption, db.customers[id]?.vehicleModelName || '', db.customers[id]?.activeProductName || ''].filter(Boolean).join('\n');
+    if (isVehicleHeadlightFitmentInquiry(customerText, fitmentContext, activeCat)) {
       await sendFacebookMessage(id, core.buildFitmentAnswerWithQuestion(id, customerText, fitmentContext));
       return;
     }
-    if (/(?:ডেলিভারি|ডিলিভারি|কুরিয়ার)\s*(?:চার্জ|খরচ)|delivery\s*charge|courier\s*(?:fee|charge)/i.test(customerText) && !isBillingQuestion(customerText)) {
-      const place = normalizeText(customerText);
-      const deliv = /গাজীপুরের\s*(?:ভেতরে|মধ্যে|ভিতরে)|inside\s*gazipur/i.test(place)
-        ? 'গাজীপুরের ভেতরে ডেলিভারি চার্জ ৫০ টাকা (১-২ কার্যদিবস)। 🚚'
-        : /গাজীপুরের\s*(?:বাইরে)|outside\s*gazipur/i.test(place)
-          ? 'গাজীপুরের বাইরে ডেলিভারি চার্জ ১০০ টাকা (২-৩ কার্যদিবস)। 🚚'
-          : 'ডেলিভারি চার্জ গাজীপুরের ভেতরে ৫০ টাকা এবং গাজীপুরের বাইরে ১০০ টাকা (ক্যাশ অন ডেলিভারি; শুধু H4 মিনি প্রজেক্টরে ফ্রি ডেলিভারি)। 🚚';
+
+    // Delivery Charge Question (Always includes active product total!)
+    if (/(?:ডেলিভারি|ডিলিভারি|কুরিয়ার)\s*(?:চার্জ|খরচ|কত|কতো)|delivery\s*charge|courier\s*(?:fee|charge)/i.test(customerText) && !isBillingQuestion(customerText)) {
+      const activeP = core.findActiveProduct(id);
+      let deliv;
+      if (activeP && Number.isFinite(Number(activeP.price))) {
+        deliv = getPriceReply(activeP, { preferredColor: customerRecord.preferredColor, freeDelivery: core.isFreeDeliveryProduct(activeP) });
+      } else {
+        const place = normalizeText(customerText);
+        deliv = /গাজীপুরের\s*(?:ভেতরে|মধ্যে|ভিতরে)|inside\s*gazipur/i.test(place)
+          ? 'গাজীপুরের ভেতরে ডেলিভারি চার্জ ৫০ টাকা (১-২ কার্যদিবস)। 🚚'
+          : /গাজীপুরের\s*(?:বাইরে)|outside\s*gazipur/i.test(place)
+            ? 'গাজীপুরের বাইরে ডেলিভারি চার্জ ১০০ টাকা (২-৩ কার্যদিবস)। 🚚'
+            : 'ডেলিভারি চার্জ গাজীপুরের ভেতরে ৫০ টাকা এবং গাজীপুরের বাইরে সারাদেশে ১০০ টাকা (ক্যাশ অন ডেলিভারি; শুধু H4 মিনি প্রজেক্টর হেডলাইটে ফ্রি ডেলিভারি)। 🚚';
+      }
       await sendFacebookMessage(id, aiHelper.appendSalesNudge(deliv, nudgeOpts()));
       return;
     }
+
+    // Smart Billing / Total Price with District (Fixes Screenshot 2 & Screenshot 3!)
     if (!hasIncomingImage && isBillingQuestion(customerText)) {
       const customerContext = [...getHistory(id).filter(x => x.role === 'user').slice(-8).map(x => x.text), customerText].filter(Boolean).join('\n');
       const topic = core.resolveConversationTopic(customerText, id);
@@ -1070,26 +1196,47 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
         const askedQuantity = extractQuantity(customerText, p), quantity = askedQuantity || 1;
         const area = extractAddress(customerText) || (BD_PLACE_RE.test(customerText) ? customerText : '') || db.customers[id]?.address || '';
         const free = core.isFreeDeliveryProduct(p);
-        const billText = limitToFiveLines(buildSmartBillReply(p, quantity, free ? 0 : getDeliveryFee(area), { assumedQuantity: !askedQuantity }), 8);
-        await sendFacebookMessage(id, aiHelper.appendSalesNudge(billText, { ...nudgeOpts(p), forceSoftOrderPrompt: true }));
+        const colorForBill = justPickedColor || (svc.getProductCategoryKey(p) === 'angelwings' ? customerRecord.preferredColor : null);
+        const billBody = buildSmartBillReply(p, quantity, free ? 0 : getDeliveryFee(area), { assumedQuantity: !askedQuantity, preferredColor: colorForBill });
+        const prefix = justPickedColor ? `${justPickedColor} কালারটি আমাদের স্টকে আছে ✅।\n` : '';
+        await sendFacebookMessage(id, aiHelper.appendSalesNudge(prefix + limitToFiveLines(billBody, 8), { ...nudgeOpts(p), forceSoftOrderPrompt: Boolean(justPickedColor) }));
         return;
       }
-      await sendFacebookMessage(id, 'স্মার্ট বিল তৈরি করতে পণ্যের নাম/মডেল, কতটি নেবেন এবং ডেলিভারি এলাকা/জেলা লিখুন।');
+      if (topic.categoryProducts.length) {
+        const variants = topic.categoryProducts.slice(0, 6);
+        const area = extractAddress(customerText) || (BD_PLACE_RE.test(customerText) ? customerText : '') || '';
+        const lines = variants.map((item, idx) => {
+          const fee = core.isFreeDeliveryProduct(item) ? 0 : getDeliveryFee(area);
+          const unit = Number(item.price);
+          const feeText = fee === null ? `গাজীপুরে মোট ${unit + 50} টাকা, বাইরে মোট ${unit + 100} টাকা` : `ডেলিভারি ${fee} টাকা সহ সর্বমোট ${unit + fee} টাকা`;
+          return `${idx + 1}. ${svc.shortProductName(item)} — ${unit} টাকা (${feeText})`;
+        });
+        const ask = topic.category === 'foglight'
+          ? '\n\nআপনি কিসের জন্য নিতে চাচ্ছেন—বাইক/ছোট গাড়ি নাকি কার/পিকআপ/বড় গাড়ি? জানালে কোনটি সবচেয়ে ভালো হবে বলে দেব 😊'
+          : '\n\nকোনটি নিতে চাচ্ছেন জানালে বিস্তারিত সাহায্য করতে পারব 😊';
+        await sendFacebookMessage(id, lines.join('\n') + ask);
+        return;
+      }
+      await sendFacebookMessage(id, 'মোট বিল জানতে পণ্যের নাম/মডেল এবং আপনার জেলা/এলাকা লিখুন।');
       return;
     }
+
+    // Price Question (Always includes Delivery Charge & Total!)
     if (!hasIncomingImage && isPriceQuestion(customerText)) {
       const topic = core.resolveConversationTopic(customerText, id);
       if (topic.product) {
-        const priceMsg = getPriceReply(topic.product) || `দুঃখিত, ${topic.product.name}-এর দাম বর্তমানে ক্যাটালগে উল্লেখ নেই।`;
-        await sendFacebookMessage(id, aiHelper.appendSalesNudge(priceMsg, nudgeOpts(topic.product, topic.category)));
+        const free = core.isFreeDeliveryProduct(topic.product);
+        const colorForPrice = justPickedColor || (svc.getProductCategoryKey(topic.product) === 'angelwings' ? customerRecord.preferredColor : null);
+        const priceMsg = getPriceReply(topic.product, { preferredColor: colorForPrice, freeDelivery: free }) || `দুঃখিত, ${topic.product.name}-এর দাম বর্তমানে ক্যাটালগে উল্লেখ নেই।`;
+        await sendFacebookMessage(id, aiHelper.appendSalesNudge(priceMsg, nudgeOpts(topic.product, topic.category || activeCat)));
         return;
       }
       if (topic.categoryProducts.length) {
         const variants = topic.categoryProducts.slice(0, 12);
-        const lines = variants.map((item, idx) => `${idx + 1}. ${getPriceReply(item) || `${item.name}-এর দাম ক্যাটালগে উল্লেখ নেই।`}`);
+        const lines = variants.map((item, idx) => `${idx + 1}. ${getPriceReply(item, { freeDelivery: core.isFreeDeliveryProduct(item) }) || `${item.name}-এর দাম ক্যাটালগে উল্লেখ নেই।`}`);
         const suffix = topic.category === 'foglight'
           ? '\n\nআপনি কিসের জন্য নিতে চাচ্ছেন—বাইক/ছোট গাড়ি নাকি কার/পিকআপ/বড় গাড়ি? জানালে ৫ লেন্স নাকি ১২ লেন্স আপনার জন্য সবচেয়ে ভালো ও নিরাপদ হবে বলে দেব 😊'
-          : (variants.length > 1 ? '\n\nআপনি কোন নির্দিষ্টটি নিতে চাচ্ছেন বা আপনার গাড়ির মডেল কী জানালে আমি বিস্তারিত পরামর্শ দিতে পারব 😊' : '');
+          : (variants.length > 1 ? '\n\nআপনি কোন নির্দিষ্টটি নিতে চাচ্ছেন জানালে বিস্তারিত পরামর্শ দিতে পারব 😊' : '');
         await sendFacebookMessage(id, lines.join('\n') + suffix);
         return;
       }
@@ -1109,7 +1256,8 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
       return;
     }
 
-    const aiPromptText = extraCtx.extraText ? `${customerText}\n[পোস্ট/অ্যাড প্রসঙ্গ: ${extraCtx.extraText}]` : customerText;
+    const combinedExtra = [extraCtx.extraText, adPostCaption].filter(Boolean).join('\n');
+    const aiPromptText = combinedExtra ? `${customerText}\n[পোস্ট/অ্যাড প্রসঙ্গ: ${combinedExtra}]` : customerText;
     let reply = await generateAIResponse(aiPromptText, attachments, id, messageId);
     if (!reply) throw new Error('AI returned empty response');
     reply = guardSingleProductReply(reply, customerText, id);
@@ -1123,7 +1271,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
     if (!getTakeoverState(id)) {
       const updatedTopic = core.getCurrentTopic(id);
       const finalReply = aiHelper.appendSalesNudge(limitToFiveLines(reply), {
-        customerText, activeProduct: updatedTopic.product, activeCategory: updatedTopic.category,
+        customerText, activeProduct: updatedTopic.product, activeCategory: updatedTopic.category || activeCat,
         hasOrderDraft: Boolean(core.getOrderDraft(id)), customerState: ensureCustomer(id)
       });
       await deliverAIReply(id, limitToFiveLines(finalReply, 7));
@@ -1233,7 +1381,7 @@ async function handleIncomingMessage({ senderId, text: rawText, attachments, mes
 }
 
 // -----------------------------------------------------------------------------
-// Facebook Post Comment Private Reply Handler (Consultative & Non-Pushy)
+// Facebook Post Comment Private Reply Handler
 // -----------------------------------------------------------------------------
 async function fetchPostCaption(postId) {
   const key = String(postId || '').trim();
@@ -1273,13 +1421,18 @@ async function handleFeedComment(pageId, value) {
 
   let reply = '';
   if (isVehicleHeadlightFitmentInquiry(commentText, contextText, prodCat)) {
-    const row = svc.findVehicleCompatibility(commentText);
-    reply = row ? buildVehicleFitmentReply(row) : svc.VEHICLE_FITMENT_HANDOFF_REPLY;
-    if (product) reply += `\n\n${product.name}-এর দাম ${product.price} টাকা (ফ্রি ডেলিভারি ও ৪০০ দিনের ওয়ারেন্টি)। আরও কিছু জানার থাকলে ইনবক্সে রিপ্লাই করুন 😊`;
+    const incomp = findIncompatibleHeadlightBike(commentText);
+    if (incomp) {
+      reply = buildIncompatibleHeadlightReply(incomp);
+    } else {
+      const row = findVehicleCompatibility(commentText);
+      reply = row ? buildVehicleFitmentReply(row) : svc.VEHICLE_FITMENT_HANDOFF_REPLY;
+      if (product) reply += `\n\n${getPriceReply(product, { freeDelivery: true })}`;
+    }
   } else if (isPriceBargainObjection(commentText)) {
     reply = buildPriceBargainReply();
   } else if (isPriceQuestion(commentText) && product) {
-    reply = aiHelper.appendSalesNudge(getPriceReply(product) || `${product.name}-এর দাম ${product.price} টাকা।`, { customerText: commentText, activeProduct: product, activeCategory: prodCat });
+    reply = aiHelper.appendSalesNudge(getPriceReply(product, { freeDelivery: core.isFreeDeliveryProduct(product) }) || `${product.name}-এর দাম ${product.price} টাকা।`, { customerText: commentText, activeProduct: product, activeCategory: prodCat });
   } else {
     const faq = core.findBestFaqMatch(commentText, null);
     if (faq?.answer) reply = String(faq.answer).replace(/https?:\/\/(?:www\.)?impotech\.shop[^\s]*/gi, 'এই ইনবক্সে').trim();
@@ -1287,7 +1440,7 @@ async function handleFeedComment(pageId, value) {
 
   if (!reply && OPENROUTER_API_KEY) {
     const catalogChoicesText = JSON.stringify(aiHelper.buildCatalogChoicesForAI(products));
-    const sys = `আপনি ImpoTech BD-এর সেলস অ্যাসিস্ট্যান্ট। গ্রাহক পোস্টে কমেন্ট করেছেন। উত্তর সর্বোচ্চ ৪টি ছোট লাইনে দিন, কোনো ওয়েবসাইট লিংক দেবেন না। প্রথম উত্তরেই ঠিকানা/মোবাইল নম্বর চেয়ে চাপাচাপি করবেন না—বরং পণ্য অনুযায়ী পরামর্শমূলক প্রশ্ন করুন (হেডলাইটে বাইক/গাড়ির মডেল, ফগ লাইটে গাড়ির ধরন, এঞ্জেল উইংসে পছন্দের কালার)।\nপোস্টের লেখা: ${postCaption || 'অজানা'}\nক্যাটালগ: ${catalogChoicesText}`;
+    const sys = `আপনি ImpoTech BD-এর সেলস অ্যাসিস্ট্যান্ট। গ্রাহক পোস্টে কমেন্ট করেছেন। উত্তর সর্বোচ্চ ৪টি ছোট লাইনে দিন, কোনো ওয়েবসাইট লিংক দেবেন না। দাম বললে ডেলিভারি চার্জ ও মোট দাম উল্লেখ করবেন। পোস্টের পণ্যের বাইরে অন্য পণ্য সাজেস্ট করবেন না।\nপোস্টের লেখা: ${postCaption || 'অজানা'}\nক্যাটালগ: ${catalogChoicesText}`;
     try {
       const raw = await callOpenRouter([{ role: 'system', content: sys }, { role: 'user', content: commentText }], TEXT_MODEL, { maxTokens: 500, temperature: 0.1 });
       const parsed = extractStructuredObject(raw);
@@ -1295,7 +1448,7 @@ async function handleFeedComment(pageId, value) {
     } catch (_) {}
   }
   if (!reply && product) {
-    reply = aiHelper.appendSalesNudge(`${product.name} (${product.price} টাকা)।`, { customerText: commentText, activeProduct: product, activeCategory: prodCat });
+    reply = aiHelper.appendSalesNudge(getPriceReply(product, { freeDelivery: core.isFreeDeliveryProduct(product) }), { customerText: commentText, activeProduct: product, activeCategory: prodCat });
   }
   if (reply) {
     await sendFacebookMessage(null, limitToFiveLines(reply, 6), { commentId, skipQuickFollowup: true });
@@ -1310,7 +1463,7 @@ const messageBatcher = aiHelper.createMessageBatcher({
       if (items.length === 1) return handleIncomingMessage({ ...items[0], skipBatchWait: true });
       const processed = [];
       let phoneAny = null, addressAny = null;
-      const mergedExtraTexts = [], mergedUrls = [], mergedExtraImgs = [];
+      const mergedExtraTexts = [], mergedUrls = [], mergedExtraImgs = [], mergedPostIds = [];
       for (const item of items) {
         let txt = item.text, isVoice = false;
         const audio = (item.attachments || []).find(a => a.type === 'audio' && a.payload?.url);
@@ -1327,6 +1480,7 @@ const messageBatcher = aiHelper.createMessageBatcher({
         cancelQuickFollowup(senderId);
         if (item.extraCtx?.extraText) { mergedExtraTexts.push(item.extraCtx.extraText); updateCustomerMemory(senderId, item.extraCtx.extraText); }
         if (item.extraCtx?.urls?.length) mergedUrls.push(...item.extraCtx.urls);
+        if (item.extraCtx?.postIds?.length) mergedPostIds.push(...item.extraCtx.postIds);
         if (item.extraCtx?.extraImages?.length) mergedExtraImgs.push(...item.extraCtx.extraImages);
         if (txt) {
           cust.voiceFailures = 0; updateCustomerMemory(senderId, txt);
@@ -1350,7 +1504,8 @@ const messageBatcher = aiHelper.createMessageBatcher({
       }
       await processCustomerMessage(senderId, combinedText, combinedAttachments, lastItem.messageId || null, {
         extraText: [...new Set(mergedExtraTexts)].join('\n'),
-        urls: [...new Set(mergedUrls)]
+        urls: [...new Set(mergedUrls)],
+        postIds: [...new Set(mergedPostIds)]
       });
     });
   }
@@ -1495,3 +1650,4 @@ setInterval(() => {
 }, FOLLOWUP_CHECK_INTERVAL_MS).unref();
 process.on('SIGTERM', async () => { try { await persistChain; if (pool) await pool.end(); } finally { process.exit(0); } });
 process.on('SIGINT', async () => { try { await persistChain; if (pool) await pool.end(); } finally { process.exit(0); } });
+```
