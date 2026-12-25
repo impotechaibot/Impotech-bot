@@ -50,8 +50,8 @@ function inferCategoryFromProduct(p) {
   if (!p) return null;
   const txt = `${p.name || ''} ${p.id || ''} ${p.category || ''}`.toLowerCase();
   if (/angel|eagle|dana|এঞ্জেল|উইংস|ডানা|ঈগল/.test(txt)) return 'angelwings';
-  if (/fog|ফগ|ফোগ|lens|লেন্স|spotlight|স্পট/.test(txt)) return 'foglight';
-  if (/headlight|head\s*light|হেডলাইট|হেড\s*লাইট|\bh4\b/.test(txt)) return 'headlight';
+  if (/headlight|head\s*light|হেডলাইট|হেড\s*লাইট|হ্যাড\s*লাইট|\bh\s*4\b/.test(txt)) return 'headlight';
+  if (/fog|ফগ|ফোগ|ফক|lens|লেন্স|spotlight|স্পট/.test(txt)) return 'foglight';
   return null;
 }
 
@@ -309,7 +309,7 @@ function formatDeliverySummaryForProduct(p, opts = {}) {
   if (!Number.isFinite(unit)) return '';
   const isFree = opts.freeDelivery === true || inferCategoryFromProduct(p) === 'headlight';
   if (isFree) {
-    return `🚚 ডেলিভারি: সারাদেশে ফ্রি হোম ডেলিভারি ✅ (তাই সর্বমোট ${unit} টাকাই পড়বে, ক্যাশ অন ডেলিভারি)।`;
+    return `🚚 ডেলিভারি: সারাদেশে ফ্রি হোম ডেলিভারি ✅ (তাই সর্বমোট ${unit} টাকাই পড়বে, ক্যাশ অন ডেলিভারি—৪০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি)।`;
   }
   return `🚚 হোম ডেলিভারি চার্জ: গাজীপুরের ভেতরে ৫০ টাকা (মোট ${unit + 50} টাকা) এবং বাইরে সারাদেশে ১০০ টাকা (মোট ${unit + 100} টাকা)—ক্যাশ অন ডেলিভারি, হাতে পেয়ে চেক করে টাকা দেবেন।`;
 }
@@ -341,7 +341,7 @@ function buildProductStockReply(p, products = []) {
   const cat = inferCategoryFromProduct(p);
   const deliveryLine = hasPrice ? formatDeliverySummaryForProduct(p) : '';
   const follow = cat === 'headlight'
-    ? 'আপনি এটি কোন বাইক বা গাড়ির জন্য নিচ্ছেন বললে ফিটমেন্ট চেক করে দিতে পারি 😊'
+    ? 'আপনি এটি কোন বাইক বা গাড়ির জন্য নিচ্ছেন মডেল নাম্বার বললে ফিটমেন্ট চেক করে দিতে পারি 😊'
     : cat === 'foglight'
       ? 'আপনি কিসের জন্য নেবেন (বাইক/ছোট গাড়ি নাকি বড় গাড়ি) জানালে বিস্তারিত পরামর্শ দিতে পারি 😊'
       : cat === 'angelwings'
@@ -382,18 +382,25 @@ function isShortVisualReference(text = '') {
 }
 
 // -----------------------------------------------------------------------------
-// 4. Compact Vision Catalog Payload, Consultative Sales Nudge, Follow-up & Fallback
+// 4. Strict Catalog Scoping, Consultative Sales Nudge, Follow-up & Fallback
 // -----------------------------------------------------------------------------
-function buildCatalogChoicesForAI(products = []) {
-  return products.map(p => ({
+function buildCatalogChoicesForAI(products = [], lockedProduct = null, lockedCategory = null) {
+  let scoped = products;
+  if (lockedProduct) {
+    scoped = products.filter(p => String(p.id) === String(lockedProduct.id));
+  } else if (lockedCategory) {
+    const byCat = products.filter(p => inferCategoryFromProduct(p) === lockedCategory);
+    if (byCat.length) scoped = byCat;
+  }
+  return scoped.map(p => ({
     id: String(p.id),
     name: String(p.name || ''),
     category: String(p.category || ''),
     price: p.price ?? null,
     stockStatus: p.stockStatus || (p.inStock === true ? 'IN_STOCK' : 'UNKNOWN'),
     keywords: Array.isArray(p.keywords) ? p.keywords.slice(0, 6) : [],
-    specifications: Array.isArray(p.specifications) ? p.specifications.slice(0, 6) : [],
-    description: String(p.shortDescription || p.description || '').slice(0, 140)
+    specifications: Array.isArray(p.specifications) ? p.specifications.slice(0, 8) : [],
+    description: String(p.shortDescription || p.description || '').slice(0, 200)
   }));
 }
 
@@ -408,7 +415,7 @@ function buildOfflineCatalogFallback({ text, products, activeProduct, relevantPr
     const priceLine = target.price ? `দাম: ${target.price} টাকা` : '';
     const stockLine = out ? 'স্টক: বর্তমানে স্টকে নেই' : 'স্টক: ইন স্টক ✅';
     const deliveryLine = (!out && target.price) ? formatDeliverySummaryForProduct(target) : '';
-    const desc = String(target.shortDescription || target.description || '').slice(0, 160);
+    const desc = String(target.shortDescription || target.description || '').slice(0, 180);
     const cat = inferCategoryFromProduct(target);
     const nudge = out ? '' : (
       cat === 'headlight' ? 'আপনার বাইক বা গাড়ির মডেল নাম্বার জানালে এটি ফিট হবে কি না বলে দিতে পারি।'
@@ -439,13 +446,13 @@ function appendSalesNudge(reply, {
   if (!t || /^(?:না|no|nah|nope|ধন্যবাদ|thanks?|thank you|ok|okay|ঠিক আছে|আচ্ছা|bye)/i.test(t)) return base;
   if (activeProduct && String(activeProduct.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK') return base;
 
-  const category = activeCategory || inferCategoryFromProduct(activeProduct);
+  const category = inferCategoryFromProduct(activeProduct) || activeCategory;
   const msgCount = Number(customerState?.messageCount || 0);
   let nudge = '';
 
   if (category === 'headlight') {
     if (!customerState?.vehicleModelName) {
-      nudge = 'আপনি এটি কিসের জন্য নিবেন—বাইকের জন্য নাকি গাড়ির জন্য? আপনার বাইক বা গাড়ির মডেল নাম্বারটা জানালে সরাসরি ফিট হবে কি না এখনই মিলিয়ে বলতে পারব 🏍️';
+      nudge = 'এটি ৬০W ও ৮০০০ লুমেন লেজার মিনি প্রজেক্টর হেডলাইট—রাস্তায় নিখুঁত ফোকাস দেয় ও বিপরীত ড্রাইভারের চোখে ধাঁধা লাগে না। আপনার বাইক বা গাড়ির মডেল নাম্বারটা জানালে সরাসরি ফিট হবে কি না এখনই চেক করে দিতে পারি 🏍️';
     } else if (forceSoftOrderPrompt || msgCount >= 2) {
       nudge = 'আপনার আর কোনো কিছু জানার আছে, নাকি এটি অর্ডার করতে চাচ্ছেন?';
     }
@@ -472,7 +479,7 @@ function buildQuickFollowupMessage({ activeProduct = null, activeCategory = null
   if (orderDraft) {
     return 'ভাই, আপনার অর্ডারটি কনফার্ম করতে চাইলে যখন সুবিধা হয় বাকি তথ্যটুকু (ঠিকানা/মোবাইল নম্বর) পাঠালেই হবে 😊 কোনো অগ্রিম টাকা লাগবে না।';
   }
-  const cat = activeCategory || inferCategoryFromProduct(activeProduct);
+  const cat = inferCategoryFromProduct(activeProduct) || activeCategory;
   if (cat === 'headlight') {
     if (!customerState?.vehicleModelName) {
       return 'ভাই, আপনার বাইক বা গাড়ির মডেল নাম্বারটা জানালে H4 হেডলাইটটি সরাসরি ফিট হবে কি না এখনই চেক করে দিতে পারতাম 😊';
