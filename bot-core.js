@@ -6,8 +6,8 @@ const svc = require('./bot-services');
 
 const {
   normalizeText, banglaSkeleton, tokenFuzzyMatches, tokenize, bnToEnDigits, toBnDigitsSafe, limitToFiveLines, scoreRecord,
-  isFacebookLink, detectCategoryKeys, getCategoryLabel, getExplicitProductCategoryIntent, getProductCategoryKey,
-  extractAngelWingsColor,
+  isFacebookLink, detectCategoryKeys, getCategoryLabel, getExplicitProductCategoryIntent, isStrongCategorySwitch, getProductCategoryKey,
+  detectCustomerTone, buildHeadlightBenefitsSnippet, isCatalogGroundedReply, extractAngelWingsColor,
   MAX_ORDER_QTY, isExplicitOrderIntent, isHowToOrderQuestion, isNo,
   extractPhone, stripPhones, looksLikeQuestion, cleanAddress, extractAddress,
   extractQuantity, getDeliveryFee, shortProductName,
@@ -31,7 +31,7 @@ module.exports = function initBotCore(ctx) {
   const AUTOMATED_META_ECHO_RE = /^(?:hi\s+[^!]+!\s*please let us know how we can help you\.?|call now for faster service\.?|an audio call prompt was sent\.?|thanks? for (?:messaging|contacting) us\.?|we(?:'ve| have) received your message\.?|আপনার মেসেজের জন্য ধন্যবাদ)/i;
 
   // ---------------------------------------------------------------------------
-  // 1. Product Lookup, Topic & FAQ Search (including H4 Bike Fitment FAQs)
+  // 1. Product Lookup, Topic & FAQ Search (Strict Topic Lock)
   // ---------------------------------------------------------------------------
   function getProductIdentifiers(p, useAuto = false) {
     const aliases = (Array.isArray(p.aliases) ? p.aliases : []).filter(a => !GENERIC_PRODUCT_IDENTIFIERS.has(normalizeText(a)));
@@ -136,6 +136,13 @@ module.exports = function initBotCore(ctx) {
   }
   function getActiveCategory(senderId) {
     const customer = ctx.getDb().customers[String(senderId || '')] || {};
+    if (customer.activeProductId) {
+      const prod = findActiveProduct(senderId);
+      if (prod) {
+        const trueCat = getProductCategoryKey(prod);
+        if (trueCat) return trueCat;
+      }
+    }
     return customer.activeCategory && ctx.isFreshTimestamp(customer.activeCategoryUpdatedAt) ? customer.activeCategory : null;
   }
   function rememberActiveProduct(senderId, product) {
@@ -198,6 +205,11 @@ module.exports = function initBotCore(ctx) {
     return ctx.getFaqs().map(faq => {
         let score = scoreRecord(query, faq, ['question','q','answer','category','keywords']);
         if (topic && faqIsForOtherTopic(faq, topic)) return { faq, score: 0 };
+        if (topic?.category) {
+          const faqText = [faq?.question, faq?.q, faq?.answer, ...(Array.isArray(faq?.keywords) ? faq.keywords : [])].filter(Boolean).join(' ');
+          const faqCats = detectCategoryKeys(faqText);
+          if (faqCats.length && !faqCats.includes(topic.category)) return { faq, score: 0 };
+        }
         if (topic?.product && score >= 8 && faq?.productId && String(faq.productId) === String(topic.product.id)) score += 10;
         return { faq, score };
       })
@@ -272,7 +284,6 @@ module.exports = function initBotCore(ctx) {
     return null;
   }
 
-  // Matches H4 bike fitment FAQs in catalog.json even when customer sends just the model name
   const FITMENT_FAQ_NOISE = new Set(['বাইক','বাইকে','মডেল','মডেলের','হবে','কি','কী','এই','প্রজেকশন','প্রজেক্টর','মিনি','লাইট','লাইটটি','হেডলাইট','বাল্ব','বাল্বটা','লাগানো','যাবে','ফিট','করবে','সাপোর্ট','কোনো','সমস্যা','ভার্শন','ভার্সন','পুরোনো','হ্যালোজেন','h4','led','model','bike','biker','light','projector','mini','install','kora','jabe','hoba','hobe','fitting','fit','ki','ei','te','er','ba','kono','jhamela','a','e'].map(normalizeText));
   function findHeadlightFitmentFaq(query) {
     const qTokens = tokenize(bnToEnDigits(query)).filter(t => !FITMENT_FAQ_NOISE.has(t) && t.length >= 2);
@@ -319,11 +330,15 @@ module.exports = function initBotCore(ctx) {
     const id = String(senderId || '');
     const out = (product, categoryProducts = [], category = null, explicit = false) =>
       ({ product: product || null, categoryProducts, category: category || (product ? getProductCategoryKey(product) : null), explicit });
+
     const named = findExactProduct(text);
     if (named) { rememberActiveProduct(id, named); return out(named, [], null, true); }
-    const requested = getExplicitProductCategoryIntent(text);
+
+    const active = findActiveProduct(id);
+    const activeCat = active ? getProductCategoryKey(active) : getActiveCategory(id);
+
+    const requested = activeCat ? isStrongCategorySwitch(text, activeCat) : getExplicitProductCategoryIntent(text);
     if (requested) {
-      const active = findActiveProduct(id);
       if (active && getProductCategoryKey(active) === requested) { setActiveCategory(id, requested); return out(active, [], requested, true); }
       clearActiveProduct(id);
       setActiveCategory(id, requested);
@@ -331,7 +346,7 @@ module.exports = function initBotCore(ctx) {
       if (choices.length === 1) { rememberActiveProduct(id, choices[0]); return out(choices[0], [], requested, true); }
       return out(null, choices.slice(0, 12), requested, true);
     }
-    const active = findActiveProduct(senderId);
+
     if (active) return out(active);
     const category = getActiveCategory(id);
     if (category) {
@@ -595,15 +610,13 @@ module.exports = function initBotCore(ctx) {
     } catch (err) { console.error('[Sales] question skipped:', err.message); return reply; }
   }
   function buildHeadlightConfirmTail() {
-    return 'H4 LED মিনি প্রজেক্টর হেডলাইটের দাম ১০৯৯ টাকা (সারাদেশে ফ্রি হোম ডেলিভারি ✅ ও ৪০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি; ডেলিভারিম্যানের সামনে চেক করে টাকা দেবেন)।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?';
+    return buildHeadlightBenefitsSnippet() + '\nH4 LED মিনি প্রজেক্টর হেডলাইটের দাম ১০৯৯ টাকা (সারাদেশে ফ্রি হোম ডেলিভারি ✅, হাতে পেয়ে ১২V-এ চেক করে টাকা দেবেন)।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?';
   }
   function formatFitmentFaqReply(senderId, faq) {
     const ans = String(faq?.answer || '').trim();
     const isIncompatible = /^\s*না\b/.test(ans);
     if (isIncompatible) {
-      clearActiveProduct(senderId);
-      setActiveCategory(senderId, 'foglight');
-      return `${ans}\nতবে আপনার বাইকের আলো বাড়ানোর জন্য আমাদের ইউনিভার্সাল **৫ লেন্স ফগ লাইট** (৪৫০ টাকা, ২০W, ২০০ দিনের ওয়ারেন্টি; গাজীপুরে ডেলিভারি ৫০ টাকা ও বাইরে ১০০ টাকা) বা **১২ লেন্স ফগ লাইট** (৭৫০ টাকা) সহজেই ফিট হবে! আপনি কি ফগ লাইট সম্পর্কে জানতে চান?`;
+      return `${ans}\nতবে আপনার বাইকের আলো দ্বিগুণ বাড়াতে চাইলে আমাদের ইউনিভার্সাল ৫ লেন্স ফগ লাইট (৪৫০ টাকা, ২০W, ২০০ দিনের ওয়ারেন্টি) বা ১২ লেন্স ফগ লাইট (৭৫০ টাকা) সহজেই ফিট হবে। আপনি কি ফগ লাইট সম্পর্কে জানতে চান?`;
     }
     const h4Prod = ctx.getProducts().find(p => String(p.id) === 'prod_00953669');
     if (h4Prod) rememberActiveProduct(senderId, h4Prod);
@@ -613,8 +626,6 @@ module.exports = function initBotCore(ctx) {
     const unknownModelReply = `${VEHICLE_FITMENT_HANDOFF_REPLY}\nবাইক/গাড়ির পুরো নাম, সাল অথবা বর্তমান হেডলাইট সকেটের একটি ছবি পাঠান — আমরা এখনই নিশ্চিত করে জানাব! 📸`;
     const incomp = findIncompatibleHeadlightBike(customerText);
     if (incomp) {
-      clearActiveProduct(senderId);
-      setActiveCategory(senderId, 'foglight');
       return buildIncompatibleHeadlightReply(incomp);
     }
     const directRow = findVehicleCompatibility(customerText);
@@ -624,7 +635,7 @@ module.exports = function initBotCore(ctx) {
       if (salesAskedBefore(senderId, key)) return unknownModelReply;
       markSalesAsked(senderId, key);
       setPendingVehicleAsk(senderId, { kind: 'family', word: family.word });
-      return `${family.ask}\nসঠিক মডেলটা জানালে আমি এখনই মিলিয়ে বলে দিচ্ছি লাইটটা আপনার বাইকে সরাসরি ফিট হবে কি না 🏍️`;
+      return `${family.ask}\nসঠিক মডেলটা জানালে আমি এখনই মিলিয়ে বলে দিচ্ছি H4 হেডলাইটটা আপনার বাইকে সরাসরি ফিট হবে কি না 🏍️`;
     }
     const row = directRow || getKnownVehicleCompatibility(senderId, customerText, fitmentContext);
     if (row) {
@@ -638,7 +649,184 @@ module.exports = function initBotCore(ctx) {
   }
 
   // ---------------------------------------------------------------------------
-  // 4. Orders & Follow-up Scheduler
+  // 4. Catalog-Grounded Self-Learning Engine (Auto-Learns Q&A & Tone)
+  // ---------------------------------------------------------------------------
+  function learnFromInteraction({ senderId = null, question = '', answer = '', source = 'self_learned_ai', product = null, category = null, tone = null } = {}) {
+    try {
+      if (typeof ctx.isSelfLearningEnabled === 'function' && !ctx.isSelfLearningEnabled()) return null;
+      const q = String(question || '').normalize('NFKC').trim();
+      const a = String(answer || '').normalize('NFKC').trim();
+      if (!q || q.length < 4 || q.length > 300 || !a) return null;
+      if (/^\s*[.\/!#\u0964]/.test(q) || extractPhone(q) || extractAddress(q)) return null;
+      if (!isCatalogGroundedReply(a, ctx.getProducts(), ctx.getFaqs(), ctx.getCatalogExtras())) return null;
+
+      let linkedProduct = product || findExactProduct(a, false) || findExactProduct(q, false) || (senderId ? findActiveProduct(senderId) : null);
+      let linkedCategory = linkedProduct ? getProductCategoryKey(linkedProduct) : (category || detectCategoryKeys(`${q} ${a}`)[0] || 'GENERAL');
+      const pid = linkedProduct ? String(linkedProduct.id) : null;
+
+      const db = ctx.getDb();
+      db.learnedExamples = Array.isArray(db.learnedExamples) ? db.learnedExamples : [];
+      const qNorm = normalizeText(q);
+      const toneInfo = tone || detectCustomerTone(q);
+
+      const existing = db.learnedExamples.find(e => {
+        const sameScope = (e.productId || null) === pid && (e.category || 'GENERAL') === linkedCategory;
+        if (!sameScope) return false;
+        const eNorm = normalizeText(e.question || '');
+        return eNorm === qNorm || scoreRecord(q, { question: e.question }, ['question']) >= 28;
+      });
+
+      const nowIso = new Date().toISOString();
+      if (existing) {
+        if (source === 'admin_reply') {
+          existing.answer = a;
+          existing.source = 'admin_reply';
+          existing.score = Math.min(20, Number(existing.score || 0) + 2);
+        } else {
+          existing.score = Math.min(20, Number(existing.score || 0) + 1);
+          existing.positiveOutcomes = Number(existing.positiveOutcomes || 0) + 1;
+        }
+        existing.tone = toneInfo.label;
+        existing.script = toneInfo.script;
+        existing.register = toneInfo.register;
+        existing.at = nowIso;
+        ctx.saveStorage();
+        return existing;
+      }
+
+      const entry = {
+        id: 'lrn_' + crypto.randomUUID().slice(0, 8),
+        question: q,
+        answer: a,
+        productId: pid,
+        category: linkedCategory,
+        tone: toneInfo.label,
+        script: toneInfo.script,
+        register: toneInfo.register,
+        source,
+        score: source === 'admin_reply' ? 4 : 2,
+        uses: 0,
+        positiveOutcomes: source === 'self_learned_ai' ? 1 : 0,
+        at: nowIso
+      };
+      db.learnedExamples.push(entry);
+      if (db.learnedExamples.length > 250) {
+        db.learnedExamples.sort((x, y) => (Number(y.score || 0) - Number(x.score || 0)) || (Date.parse(y.at || 0) - Date.parse(x.at || 0)));
+        db.learnedExamples.splice(250);
+      }
+      ctx.saveStorage();
+      return entry;
+    } catch (err) {
+      console.error('[LEARN] learnFromInteraction failed:', err.message);
+      return null;
+    }
+  }
+
+  function learnFromAdminReply(senderId, adminText) {
+    try {
+      if (typeof ctx.isSelfLearningEnabled === 'function' && !ctx.isSelfLearningEnabled()) return null;
+      const a = String(adminText || '').normalize('NFKC').trim();
+      if (!a || a.length < 15 || /^\s*[.\/!#\u0964]/.test(a)) return null;
+      if (!isCatalogGroundedReply(a, ctx.getProducts(), ctx.getFaqs(), ctx.getCatalogExtras())) return null;
+
+      const hist = ctx.getHistory(senderId);
+      let customerQuestion = '';
+      for (let i = hist.length - 1; i >= 0; i--) {
+        if (hist[i].role === 'user') {
+          const txt = String(hist[i].text || '').trim();
+          if (txt && !txt.startsWith('[') && txt.length >= 4 && !extractPhone(txt) && !extractAddress(txt)) {
+            customerQuestion = txt;
+            break;
+          }
+        }
+      }
+      if (!customerQuestion) return null;
+      const topic = getCurrentTopic(senderId);
+      return learnFromInteraction({
+        senderId,
+        question: customerQuestion,
+        answer: a,
+        source: 'admin_reply',
+        product: topic.product,
+        category: topic.category,
+        tone: detectCustomerTone(customerQuestion)
+      });
+    } catch (err) {
+      console.error('[LEARN] learnFromAdminReply failed:', err.message);
+      return null;
+    }
+  }
+
+  function selectRelevantLearnedExamples(query = '', topic = null, tone = null, limit = 5) {
+    const db = ctx.getDb();
+    const list = Array.isArray(db.learnedExamples) ? db.learnedExamples : [];
+    if (!list.length) return [];
+    const prods = ctx.getProducts(), allFaqs = ctx.getFaqs(), extras = ctx.getCatalogExtras();
+    const activePid = topic?.product ? String(topic.product.id) : null;
+    const activeCat = topic?.category || null;
+
+    const ranked = [];
+    for (const e of list) {
+      if (!e?.question || !e?.answer || Number(e.score || 0) <= -2) continue;
+      if (e.productId && !prods.some(p => String(p.id) === String(e.productId))) continue;
+      if (!isCatalogGroundedReply(e.answer, prods, allFaqs, extras)) continue;
+
+      if (activePid) {
+        const matchesProduct = e.productId && String(e.productId) === activePid;
+        const matchesGeneral = !e.productId && (!e.category || e.category === 'GENERAL' || e.category === activeCat);
+        if (!matchesProduct && !matchesGeneral) continue;
+      } else if (activeCat) {
+        if (e.category && e.category !== 'GENERAL' && e.category !== activeCat) continue;
+      }
+
+      const sim = scoreRecord(query, e, ['question']);
+      const toneBonus = (tone?.script && e.script === tone.script ? 4 : 0) + (tone?.register && e.register === tone.register ? 2 : 0);
+      const sourceBonus = e.source === 'admin_reply' ? 5 : 2;
+      const total = sim + toneBonus + sourceBonus + Math.min(Number(e.score || 0), 10);
+      if (sim >= 8 || (activePid && String(e.productId) === activePid && toneBonus >= 4)) {
+        ranked.push({ e, total });
+      }
+    }
+    ranked.sort((a, b) => b.total - a.total);
+    return ranked.slice(0, limit).map(x => x.e);
+  }
+
+  function recordLearnedOutcome(learnedId, helpful = true) {
+    if (!learnedId) return;
+    const db = ctx.getDb();
+    if (!Array.isArray(db.learnedExamples)) return;
+    const idx = db.learnedExamples.findIndex(e => e.id === learnedId);
+    if (idx < 0) return;
+    const item = db.learnedExamples[idx];
+    item.uses = Number(item.uses || 0) + 1;
+    if (helpful) {
+      item.score = Math.min(20, Number(item.score || 0) + 1);
+      item.positiveOutcomes = Number(item.positiveOutcomes || 0) + 1;
+    } else {
+      item.score = Number(item.score || 0) - 2;
+      if (item.score <= -2) db.learnedExamples.splice(idx, 1);
+    }
+    ctx.saveStorage();
+  }
+
+  function pruneStaleLearnedExamples() {
+    const db = ctx.getDb();
+    if (!Array.isArray(db.learnedExamples) || !db.learnedExamples.length) return 0;
+    const prods = ctx.getProducts(), allFaqs = ctx.getFaqs(), extras = ctx.getCatalogExtras();
+    const validIds = new Set(prods.map(p => String(p.id)));
+    const before = db.learnedExamples.length;
+    db.learnedExamples = db.learnedExamples.filter(e => {
+      if (!e?.question || !e?.answer) return false;
+      if (e.productId && !validIds.has(String(e.productId))) return false;
+      return isCatalogGroundedReply(e.answer, prods, allFaqs, extras);
+    });
+    const removed = before - db.learnedExamples.length;
+    if (removed > 0) ctx.saveStorage();
+    return removed;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. Orders & Follow-up Scheduler
   // ---------------------------------------------------------------------------
   const ORDER_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
   function getOrderDraft(senderId) {
@@ -835,7 +1023,7 @@ module.exports = function initBotCore(ctx) {
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Chat Control & Page Inbox Echo Handling
+  // 6. Chat Control & Page Inbox Echo Handling
   // ---------------------------------------------------------------------------
   function noteChatCommand(source, label) {
     config.chatControlStats.commandsHandled++;
@@ -1011,6 +1199,7 @@ module.exports = function initBotCore(ctx) {
     rememberVehicleModel, getKnownVehicleCompatibility,
     setPendingVehicleAsk, resolvePendingVehicleAnswer, noteQueuedCustomerText, findVehicleFromSplitMessages, shouldHoldForSplitVehicleMessage, savedRecentVehicleRow,
     appendSalesQuestion, formatFitmentFaqReply, buildHeadlightConfirmTail, buildFitmentAnswerWithQuestion,
+    learnFromInteraction, learnFromAdminReply, selectRelevantLearnedExamples, recordLearnedOutcome, pruneStaleLearnedExamples,
     getOrderDraft, customerHasOrder, isFreeDeliveryProduct, finalizeOrder, handleOrderFlow,
     cancelFollowup, scheduleFollowup, armFollowupTimer, restoreFollowupTasks,
     setGlobalAiPause, handleAdminChatCommand, handlePageEcho
