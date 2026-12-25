@@ -379,14 +379,12 @@ function isCatalogGroundedReply(replyText = '', products = [], faqs = [], catalo
     return false;
   }
 
-  // Reject personal phones (except official support/WhatsApp)
   const digitsPhones = bnToEnDigits(raw).match(/(?:\+?88[\s-]?)?01[3-9](?:[\s-]?\d){8}/g) || [];
   for (const ph of digitsPhones) {
     const clean = ph.replace(/\D/g, '').slice(-11);
     if (clean !== '01884332067' && clean !== '09611042598') return false;
   }
 
-  // Reject external / unverified URLs
   const allowedUrls = new Set();
   for (const p of products || []) {
     for (const u of [...(p?.media?.images || []), ...(p?.media?.videos || [])]) allowedUrls.add(String(u).trim());
@@ -395,7 +393,6 @@ function isCatalogGroundedReply(replyText = '', products = [], faqs = [], catalo
     if (!allowedUrls.has(u) && !isFacebookLink(u)) return false;
   }
 
-  // Verify any mentioned currency prices against catalog products & delivery charges
   const delivIn = Number(catalogExtras?.delivery?.insideGazipur ?? 50);
   const delivOut = Number(catalogExtras?.delivery?.outsideGazipur ?? 100);
   const validPrices = new Set([0, delivIn, delivOut]);
@@ -414,7 +411,10 @@ function isCatalogGroundedReply(replyText = '', products = [], faqs = [], catalo
   }
 
   const normalizedNums = bnToEnDigits(raw).replace(/,/g, '');
-  const moneyMatches = [...normalizedNums.matchAll(/(\d{2,6})\s*(?:টাকা|tk\b|taka\b|bdt\b|৳)/gi)];
+  const moneyMatches = [
+    ...normalizedNums.matchAll(/(\d{2,6})\s*(?:টাকা|tk\b|taka\b|bdt\b|৳)/gi),
+    ...normalizedNums.matchAll(/(?:৳|bdt|tk)\s*(\d{2,6})/gi)
+  ];
   for (const m of moneyMatches) {
     const val = Number(m[1]);
     if (!validPrices.has(val)) return false;
