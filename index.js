@@ -119,7 +119,7 @@ const LOCAL_CATALOG_PATH = path.join(__dirname, 'catalog.json');
 const LOCAL_CATALOG_BACKUP_PATH = path.join(__dirname, 'catalog.backup.json');
 const LEGACY_DATA_FILE = path.join(__dirname, 'storage_data.json');
 const HANDOVER_MARKER = '[HANDOVER_REQUIRED]';
-const FOLLOWUP_MESSAGE = 'আপনার বাইক বা গাড়ির লাইট ও ডেলিভারি সম্পর্কে আরও কোনো প্রশ্ন থাকলে জানাতে পারেন—আমি সাহায্য করতে আছি 😊';
+const FOLLOWUP_MESSAGE = 'আপনার বাইক বা গাড়ির লাইট ও ডেলিভারি সম্পর্কে আরও কোনো প্রশ্ন থাকলে জানাতে পারেন—আমি সাহায্য করতে আছি 😊';
 const IMPOTECH_WEBSITE_URL = 'https://www.impotech.shop';
 
 const TWO_STAGE_AI = false;
@@ -248,7 +248,6 @@ function saveStorage() {
   return true;
 }
 
-// Auto-repairs any customer whose saved activeCategory conflicts with their activeProductId
 function repairCustomerTopicsFromCatalog() {
   if (!products.length || !db?.customers) return 0;
   let repaired = 0;
@@ -372,7 +371,7 @@ function buildCustomerMemoryContext(senderId) {
   const facts = (m?.facts || []).filter(f => !/^বর্তমান আলোচ্য পণ্য:|^আলোচিত পণ্য:/.test(String(f))).slice(-6);
   if (facts.length) lines.push('তথ্য:\n- ' + facts.join('\n- '));
   if (c.vehicleModelName) lines.push('গ্রাহকের যানবাহন: ' + c.vehicleModelName);
-  if (c.vehicleCategory) lines.push('গাড়ির ধরন: ' + (c.vehicleCategory === 'bike_small' ? 'বাইক/ছোট গাড়ি' : c.vehicleCategory === 'car_big' ? 'কার/পিকআপ/বড় গাড়ি' : 'যানবাহন'));
+  if (c.vehicleCategory) lines.push('গাড়ির ধরন: ' + (c.vehicleCategory === 'bike_small' ? 'বাইক/ছোট গাড়ি' : c.vehicleCategory === 'car_big' ? 'কার/পিকআপ/বড় গাড়ি' : 'যানবাহন'));
   if (c.preferredColor) lines.push('পছন্দের কালার: ' + c.preferredColor);
   if (c.toneProfile?.label) lines.push('গ্রাহকের ভাষা ও টোন: ' + c.toneProfile.label);
   const recent = (m?.recentQuestions || []).slice(-4);
@@ -718,8 +717,8 @@ function buildSystemPrompt(relevantProducts, relevantFaqs, history, memoryContex
   const inboxSalesRules = SALES_AND_QUALITY_RULES.replace(/ওয়েবসাইটে/g, 'ইনবক্সে সম্পূর্ণ ঠিকানা ও মোবাইল নম্বর দিয়ে');
 
   const toneHint = tone
-    ? ('গ্রাহকের ভাষা ও টোন: ' + (tone.script === 'english' ? 'ইংরেজি (উত্তরও সহজ ও ভদ্র ইংরেজিতে দিন)' : tone.script === 'banglish' ? 'বাংলিশ (সহজ বাংলা/বাংলিশে মিলিয়ে উত্তর দিন)' : 'বাংলা')
-      + ' | স্টাইল: ' + (tone.register === 'formal_sir' ? 'সম্মানসূচক স্যার/আপনি টোন' : tone.register === 'short_direct' ? 'সংক্ষিপ্ত ও পয়েন্ট-টু-পয়েন্ট ২-৩ লাইন' : tone.register === 'frustrated' ? 'শান্ত ও সহানুভূতিশীল' : 'আন্তরিক ভাই/বন্ধুসুলভ'))
+    ? ('গ্রাহকের ভাষা ও টোন: ' + (tone.script === 'english' ? 'ইংরেজি (উত্তরও সহজ ও ভদ্র ইংরেজিতে দিন)' : tone.script === 'banglish' ? 'বাংলিশ (সহজ বাংলা/বাংলিশে মিলিয়ে উত্তর দিন)' : 'বাংলা')
+      + ' | স্টাইল: ' + (tone.register === 'formal_sir' ? 'সম্মানসূচক স্যার/আপনি টোন' : tone.register === 'short_direct' ? 'সংক্ষিপ্ত ও পয়েন্ট-টু-পয়েন্ট ২-৩ লাইন' : tone.register === 'frustrated' ? 'শান্ত ও সহানুভূতিশীল' : 'আন্তরিক ভাই/বন্ধুসুলভ'))
     : '';
 
   return [
@@ -730,18 +729,18 @@ function buildSystemPrompt(relevantProducts, relevantFaqs, history, memoryContex
     '- H4 LED মিনি প্রজেক্টর হেডলাইট (১০৯৯ টাকা): সারাদেশে ফ্রি হোম ডেলিভারি (সর্বমোট ১০৯৯ টাকা)।',
     '- ৫ লেন্স ফগ লাইট (৪৫০ টাকা): গাজীপুরে ৫০ টাকা (মোট ৫০০ টাকা), বাইরে ১০০ টাকা (মোট ৫৫০ টাকা)।',
     '- ১২ লেন্স ফগ লাইট (৭৫০ টাকা): গাজীপুরে ৫০ টাকা (মোট ৮০০ টাকা), বাইরে ১০০ টাকা (মোট ৮৫০ টাকা)।',
-    '- এঞ্জেল উইংস (৬৫০ টাকা জোড়া): গাজীপুরে ৫০ টাকা (মোট ৭০০ টাকা), বাইরে ১০০ টাকা (মোট ৭৫০ টাকা)।',
-    '- সব পণ্য ক্যাশ অন ডেলিভারি (অগ্রিম লাগে না, হাতে পেয়ে ১২V-এ টেস্ট করে টাকা দেওয়া যায়)।',
+    '- এঞ্জেল উইংস (৬৫০ টাকা জোড়া): গাজীপুরে ৫০ টাকা (মোট ৭০০ টাকা), বাইরে ১০০ টাকা (মোট ৭৫০ টাকা)।',
+    '- সব পণ্য ক্যাশ অন ডেলিভারি (অগ্রিম লাগে না, হাতে পেয়ে ১২V-এ টেস্ট করে টাকা দেওয়া যায়)।',
     'কঠোর নিয়ম:',
-    '১) একক-পণ্য ফোকাস: গ্রাহক যে পণ্য নিয়ে কথা বলছেন শুধু সেই পণ্যের গুণাগুণ, ফিটিং ও সুবিধা তুলে ধরে সেল জেনারেট করুন। হেডলাইটের গ্রাহককে কখনো ফগ লাইট বা অন্য পণ্য সাজেস্ট করবেন না—শুধুমাত্র তার বাইকে সিলড LED থাকায় H4 না বসলে তখনই জানাবেন।',
-    '২) ক্যাটালগ সীমা: ক্যাটালগ ও FAQ-এর বাইরের কোনো পণ্য বা তথ্য তৈরি করবেন না। কথায় কথায় ঠিকানা ও মোবাইল নম্বর চাইবেন না। কোনো ওয়েবসাইট লিংক দেবেন না।',
-    '৩) দাম বলার নিয়ম: দাম বলার সময় অবশ্যই পণ্যের দামের সাথে ডেলিভারি চার্জ ও সর্বমোট টাকা উল্লেখ করুন।',
-    '৪) পণ্য অনুযায়ী পরামর্শ:',
-    '- হেডলাইট (H4): বাইক/গাড়ির মডেল নাম্বার জেনে ফিটমেন্ট যাচাই করুন এবং ৬০W/৮০০০ লুমেন লেজার প্রজেক্টর ফোকাস, কুলিং ফ্যান ও ৪০০ দিনের ওয়ারেন্টি তুলে ধরুন।',
-    '- ফগ লাইট: ইউনিভার্সাল ১২V ডিসি; শুধু বাইক/ছোট গাড়ি (৫ লেন্স নিরাপদ) নাকি বড় গাড়ি (১২ লেন্স ভালো) জানতে চান—বাইকের নির্দিষ্ট মডেল নাম্বার চাইবেন না।',
-    '- এঞ্জেল উইংস: ইউনিভার্সাল ১২V ডিসি, সব বাইকে ফিট হয়; কখনোই বাইকের মডেল জানতে চাইবেন না। সাদা/লাল/নীল কালার থেকে পছন্দ জানতে চান।',
-    '- দাম কমানোর অনুরোধ: দাম পূর্ব নির্ধারিত (Fixed), সরাসরি চায়না থেকে ইমপোর্ট করি (লোকাল সোর্স নয়), অন্যরা প্রায় দ্বিগুণ দামে বিক্রি করে।',
-    '৫) ভাষা ও দৈর্ঘ্য: গ্রাহকের টোন অনুযায়ী সর্বোচ্চ ৪-৫ ছোট লাইনে উত্তর দিন। অযথা ' + HANDOVER_MARKER + ' লিখবেন না।',
+    '১) একক-পণ্য ফোকাস: গ্রাহক যে পণ্য নিয়ে কথা বলছেন শুধু সেই পণ্যের গুণাগুণ, ফিটিং ও সুবিধা তুলে ধরে সেল জেনারেট করুন। হেডলাইটের গ্রাহককে কখনো ফগ লাইট বা অন্য পণ্য সাজেস্ট করবেন না—শুধুমাত্র তার বাইকে সিলড LED থাকায় H4 না বসলে তখনই জানাবেন।',
+    '২) ক্যাটালগ সীমা: ক্যাটালগ ও FAQ-এর বাইরের কোনো পণ্য বা তথ্য তৈরি করবেন না। কথায় কথায় ঠিকানা ও মোবাইল নম্বর চাইবেন না। কোনো ওয়েবসাইট লিংক দেবেন না।',
+    '৩) দাম বলার নিয়ম: দাম বলার সময় অবশ্যই পণ্যের দামের সাথে ডেলিভারি চার্জ ও সর্বমোট টাকা উল্লেখ করুন।',
+    '৪) পণ্য অনুযায়ী পরামর্শ:',
+    '- হেডলাইট (H4): বাইক/গাড়ির মডেল নাম্বার জেনে ফিটমেন্ট যাচাই করুন এবং ৬০W/৮০০০ লুমেন লেজার প্রজেক্টর ফোকাস, কুলিং ফ্যান ও ৪০০ দিনের ওয়ারেন্টি তুলে ধরুন।',
+    '- ফগ লাইট: ইউনিভার্সাল ১২V ডিসি; শুধু বাইক/ছোট গাড়ি (৫ লেন্স নিরাপদ) নাকি বড় গাড়ি (১২ লেন্স ভালো) জানতে চান—বাইকের নির্দিষ্ট মডেল নাম্বার চাইবেন না।',
+    '- এঞ্জেল উইংস: ইউনিভার্সাল ১২V ডিসি, সব বাইকে ফিট হয়; কখনোই বাইকের মডেল জানতে চাইবেন না। সাদা/লাল/নীল কালার থেকে পছন্দ জানতে চান।',
+    '- দাম কমানোর অনুরোধ: দাম পূর্ব নির্ধারিত (Fixed), সরাসরি চায়না থেকে ইমপোর্ট করি (লোকাল সোর্স নয়), অন্যরা প্রায় দ্বিগুণ দামে বিক্রি করে।',
+    '৫) ভাষা ও দৈর্ঘ্য: গ্রাহকের টোন অনুযায়ী সর্বোচ্চ ৪-৫ ছোট লাইনে উত্তর দিন। অযথা ' + HANDOVER_MARKER + ' লিখবেন না।',
     '',
     'বর্তমান আলোচ্য বিষয়:\n' + topicContext,
     'গ্রাহক মেমোরি:\n' + memoryContext,
@@ -781,7 +780,7 @@ async function generateAIResponse(customerText, attachments = [], senderId, inco
   const promptHistory = hasImages ? history.filter(item => item.role !== 'assistant' || !products.some(p => { const n = normalizeText(p.name || ''); return n.length >= 5 && normalizeText(item.text).includes(n); })) : history;
   const topicContext = hasImages
     ? 'সর্বশেষ মেসেজে নতুন ছবি এসেছে। ছবিটি দেখেই পণ্য শনাক্ত করুন।'
-    : topic.product ? ('বর্তমান আলোচ্য পণ্য (লকড): ' + topic.product.name + ' (ID: ' + topic.product.id + ') — শুধু এই পণ্য নিয়েই কথা বলুন।')
+    : topic.product ? ('বর্তমান আলোচ্য পণ্য (লকড): ' + topic.product.name + ' (ID: ' + topic.product.id + ') — শুধু এই পণ্য নিয়েই কথা বলুন।')
     : topic.category ? ('বর্তমান আলোচ্য ক্যাটাগরি: ' + getCategoryLabel(topic.category)) : 'নির্দিষ্ট কোনো পণ্য এখনো শনাক্ত হয়নি।';
 
   const lockedProd = (!hasImages && !isComparing) ? topic.product : null;
@@ -961,7 +960,6 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
     const enteringOrderDetails = inDraft && (Boolean(extractPhone(customerText) || extractAddress(customerText)) || draftWantsAddressLine);
     const pickingDraftProduct = Boolean(orderDraft && orderDraft.stage === 'choose_product' && core.findActiveProduct(id));
 
-    // Self-Learning outcome feedback from customer's follow-up turn
     if (customerRecord.lastAiTurn && Date.now() - Number(customerRecord.lastAiTurn.at || 0) < 30 * 60 * 1000) {
       const prevTurn = customerRecord.lastAiTurn;
       const isNegativeSignal = /(?:ভুল|এটা না|ওটা না|বলছি না|বুঝিনি|বুঝতে পারিনি|আরেকটা বলছি|একই উত্তর|wrong|not this)/i.test(customerText);
@@ -987,7 +985,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
     if (acceptingFogFallback) {
       core.clearActiveProduct(id);
       core.setActiveCategory(id, 'foglight');
-      await sendFacebookMessage(id, 'আমাদের ২টি ইউনিভার্সাল ফগ লাইট আছে (সব ১২V গাড়িতে ফিট হয়):\n১) ৫ লেন্স ফগ লাইট (২০W): ৪৫০ টাকা (গাজীপুরে ডেলিভারি ৫০ টাকা -> মোট ৫০০ টাকা, বাইরে ১০০ টাকা -> মোট ৫৫০ টাকা, ২০০ দিনের ওয়ারেন্টি)\n২) ১২ লেন্স ফগ লাইট (৪০W): ৭৫০ টাকা (গাজীপুরে মোট ৮০০ টাকা, বাইরে মোট ৮৫০ টাকা)\nবাইকের জন্য ৫ লেন্সটিই সবচেয়ে নিরাপদ ও উপযোগী। আপনি কোনটি নিতে চাচ্ছেন?');
+      await sendFacebookMessage(id, 'আমাদের ২টি ইউনিভার্সাল ফগ লাইট আছে (সব ১২V গাড়িতে ফিট হয়):\n১) ৫ লেন্স ফগ লাইট (২০W): ৪৫০ টাকা (গাজীপুরে ডেলিভারি ৫০ টাকা -> মোট ৫০০ টাকা, বাইরে ১০০ টাকা -> মোট ৫৫০ টাকা, ২০০ দিনের ওয়ারেন্টি)\n২) ১২ লেন্স ফগ লাইট (৪০W): ৭৫০ টাকা (গাজীপুরে মোট ৮০০ টাকা, বাইরে মোট ৮৫০ টাকা)\nবাইকের জন্য ৫ লেন্সটিই সবচেয়ে নিরাপদ ও উপযোগী। আপনি কোনটি নিতে চাচ্ছেন?');
       return;
     }
 
@@ -1173,7 +1171,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
     if (!hasIncomingImage && justPickedColor && !isPriceQuestion(customerText) && !isBillingQuestion(customerText) && !/(?:ডেলিভারি|delivery|ওয়ারেন্টি|warranty)/i.test(customerText)) {
       const awProd = products.find(p => String(p.id) === 'prod_21125110') || topicNow.product;
       const priceDelivery = awProd ? getPriceReply(awProd, { preferredColor: justPickedColor }) : (justPickedColor + ' কালারটি স্টকে আছে ✅। দাম ৬৫০ টাকা (গাজীপুরে ডেলিভারি ৫০ টাকা -> মোট ৭০০ টাকা, বাইরে ১০০ টাকা -> মোট ৭৫০ টাকা)।');
-      await sendFacebookMessage(id, priceDelivery + '\nএটি সম্পূর্ণ ওয়াটারপ্রুফ, ১২V সব বাইক/স্কুটার/অটোতে সহজেই ফিট হয় ও ৭ দিনের চেক ওয়ারেন্টি রয়েছে।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আর কিছু জানার আছে?');
+      await sendFacebookMessage(id, priceDelivery + '\nএটি সম্পূর্ণ ওয়াটারপ্রুফ, ১২V সব বাইক/স্কুটার/অটোতে সহজেই ফিট হয় ও ৭ দিনের চেক ওয়ারেন্টি রয়েছে।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আর কিছু জানার আছে?');
       return;
     }
 
@@ -1185,7 +1183,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
           const fiveLens = products.find(p => String(p.id) === 'prod_24223966');
           if (fiveLens && !topicNow.product) core.rememberActiveProduct(id, fiveLens);
           saveStorage();
-          await sendFacebookMessage(id, 'জ্বি ভাই, সব বাইক/গাড়িতে (১২V ডিসি) ইউনিভার্সাল ফিট হয়। বাইক বা ছোট গাড়ির জন্য আমাদের ৫ লেন্স ফগ লাইটটি (৪৫০ টাকা, ২০W) সবচেয়ে নিরাপদ ও উপযোগী—গাজীপুরে ডেলিভারি ৫০ টাকা (মোট ৫০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৫৫০ টাকা), সাথে ২০০ দিনের ওয়ারেন্টি।\nআপনার আর কিছু জানার আছে, নাকি ৫ লেন্সটি অর্ডার করতে চাচ্ছেন?');
+          await sendFacebookMessage(id, 'জ্বি ভাই, সব বাইক/গাড়িতে (১২V ডিসি) ইউনিভার্সাল ফিট হয়। বাইক বা ছোট গাড়ির জন্য আমাদের ৫ লেন্স ফগ লাইটটি (৪৫০ টাকা, ২০W) সবচেয়ে নিরাপদ ও উপযোগী—গাজীপুরে ডেলিভারি ৫০ টাকা (মোট ৫০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৫৫০ টাকা), সাথে ২০০ দিনের ওয়ারেন্টি।\nআপনার আর কিছু জানার আছে, নাকি ৫ লেন্সটি অর্ডার করতে চাচ্ছেন?');
           return;
         }
         if (vehPref === 'car_big') {
@@ -1193,7 +1191,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
           const twelveLens = products.find(p => String(p.id) === 'prod_48703825');
           if (twelveLens && !topicNow.product) core.rememberActiveProduct(id, twelveLens);
           saveStorage();
-          await sendFacebookMessage(id, 'জ্বি ভাই, সব ১২V গাড়িতে ইউনিভার্সাল ফিট হয়। কার, পিকআপ, ট্রাক বা বড় গাড়ির জন্য আমাদের ১২ লেন্স ফগ লাইটটি (৭৫০ টাকা, ৪০W, ৮০০০–৮৫০০ লুমেন) সবচেয়ে ভালো ও পাওয়ারফুল—গাজীপুরে ডেলিভারি ৫০ টাকা (মোট ৮০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৮৫০ টাকা)।\nআপনার আর কিছু জানার আছে, নাকি ১২ লেন্সটি অর্ডার করতে চাচ্ছেন?');
+          await sendFacebookMessage(id, 'জ্বি ভাই, সব ১২V গাড়িতে ইউনিভার্সাল ফিট হয়। কার, পিকআপ, ট্রাক বা বড় গাড়ির জন্য আমাদের ১২ লেন্স ফগ লাইটটি (৭৫০ টাকা, ৪০W, ৮০০০–৮৫০০ লুমেন) সবচেয়ে ভালো ও পাওয়ারফুল—গাজীপুরে ডেলিভারি ৫০ টাকা (মোট ৮০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৮৫০ টাকা)।\nআপনার আর কিছু জানার আছে, নাকি ১২ লেন্সটি অর্ডার করতে চাচ্ছেন?');
           return;
         }
       }
@@ -1208,7 +1206,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
         const fiveLens = products.find(p => String(p.id) === 'prod_24223966');
         if (fiveLens && !topicNow.product) core.rememberActiveProduct(id, fiveLens);
         saveStorage();
-        await sendFacebookMessage(id, 'বাইক বা ছোট গাড়ির জন্য আমাদের ৫ লেন্স ফগ লাইটটি (৪৫০ টাকা, ২০W) সবচেয়ে নিরাপদ ও উপযোগী—গাজীপুরে ডেলিভারি ৫০ টাকা (মোট ৫০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৫৫০ টাকা), সাথে IP67 ওয়াটারপ্রুফ ও ২০০ দিনের ওয়ারেন্টি।\nআপনার আর কিছু জানার আছে, নাকি ৫ লেন্সটি অর্ডার করতে চাচ্ছেন?');
+        await sendFacebookMessage(id, 'বাইক বা ছোট গাড়ির জন্য আমাদের ৫ লেন্স ফগ লাইটটি (৪৫০ টাকা, ২০W) সবচেয়ে নিরাপদ ও উপযোগী—গাজীপুরে ডেলিভারি ৫০ টাকা (মোট ৫০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৫৫০ টাকা), সাথে IP67 ওয়াটারপ্রুফ ও ২০০ দিনের ওয়ারেন্টি।\nআপনার আর কিছু জানার আছে, নাকি ৫ লেন্সটি অর্ডার করতে চাচ্ছেন?');
         return;
       }
       if (vehPref === 'car_big') {
@@ -1216,11 +1214,11 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
         const twelveLens = products.find(p => String(p.id) === 'prod_48703825');
         if (twelveLens && !topicNow.product) core.rememberActiveProduct(id, twelveLens);
         saveStorage();
-        await sendFacebookMessage(id, 'কার, পিকআপ, ট্রাক বা বড় গাড়ির জন্য আমাদের ১২ লেন্স ফগ লাইটটি (৭৫০ টাকা, ৪০W, ৮০০০–৮৫০০ লুমেন) সবচেয়ে ভালো ও পাওয়ারফুল! গাজীপুরে ডেলিভারি ৫০ টাকা (মোট ৮০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৮৫০ টাকা)।\nআপনার আর কিছু জানার আছে, নাকি ১২ লেন্সটি অর্ডার করতে চাচ্ছেন?');
+        await sendFacebookMessage(id, 'কার, পিকআপ, ট্রাক বা বড় গাড়ির জন্য আমাদের ১২ লেন্স ফগ লাইটটি (৭৫০ টাকা, ৪০W, ৮০০০–৮৫০০ লুমেন) সবচেয়ে ভালো ও পাওয়ারফুল! গাজীপুরে ডেলিভারি ৫০ টাকা (মোট ৮০০ টাকা) ও বাইরে ১০০ টাকা (মোট ৮৫০ টাকা)।\nআপনার আর কিছু জানার আছে, নাকি ১২ লেন্সটি অর্ডার করতে চাচ্ছেন?');
         return;
       }
       if (vehPref === 'generic_vehicle') {
-        await sendFacebookMessage(id, 'ঠিক আছে ভাই! আপনার গাড়িটি কি বাইক/সিএনজি/ছোট গাড়ি, নাকি প্রাইভেটকার/পিকআপ/ট্রাকের মতো বড় গাড়ি? জানালে ৫ লেন্স (৪৫০ টাকা) নাকি ১২ লেন্স (৭৫০ টাকা) সবচেয়ে ভালো ও নিরাপদ হবে বলে দেব 😊');
+        await sendFacebookMessage(id, 'ঠিক আছে ভাই! আপনার গাড়িটি কি বাইক/সিএনজি/ছোট গাড়ি, নাকি প্রাইভেটকার/পিকআপ/ট্রাকের মতো বড় গাড়ি? জানালে ৫ লেন্স (৪৫০ টাকা) নাকি ১২ লেন্স (৭৫০ টাকা) সবচেয়ে ভালো ও নিরাপদ হবে বলে দেব 😊');
         return;
       }
     }
@@ -1231,7 +1229,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
         customerRecord.vehicleCategory = vehPref;
         core.setPendingVehicleAsk(id, { kind: 'vehicle' });
         saveStorage();
-        await sendFacebookMessage(id, buildHeadlightBenefitsSnippet() + '\nআপনার বাইক বা গাড়ির সঠিক মডেল নাম্বারটা একটু বলবেন? (যেমন: Pulsar 150, Discover 125, FZS V2, বা Toyota Corolla)—মডেল জানালে এটি সরাসরি ফিট হবে কি না এখনই মিলিয়ে বলে দিচ্ছি 😊');
+        await sendFacebookMessage(id, buildHeadlightBenefitsSnippet() + '\nআপনার বাইক বা গাড়ির সঠিক মডেল নাম্বারটা একটু বলবেন? (যেমন: Pulsar 150, Discover 125, FZS V2, বা Toyota Corolla)—মডেল জানালে এটি সরাসরি ফিট হবে কি না এখনই মিলিয়ে বলে দিচ্ছি 😊');
         return;
       }
     }
@@ -1292,7 +1290,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
           return (idx + 1) + '. ' + svc.shortProductName(item) + ' — ' + unit + ' টাকা (' + feeText + ')';
         });
         const ask = topic.category === 'foglight'
-          ? '\n\nআপনি কিসের জন্য নিতে চাচ্ছেন—বাইক/ছোট গাড়ি নাকি কার/পিকআপ/বড় গাড়ি? জানালে কোনটি সবচেয়ে ভালো হবে বলে দেব 😊'
+          ? '\n\nআপনি কিসের জন্য নিতে চাচ্ছেন—বাইক/ছোট গাড়ি নাকি কার/পিকআপ/বড় গাড়ি? জানালে কোনটি সবচেয়ে ভালো হবে বলে দেব 😊'
           : '\n\nকোনটি নিতে চাচ্ছেন জানালে বিস্তারিত সাহায্য করতে পারব 😊';
         await sendFacebookMessage(id, lines.join('\n') + ask);
         return;
@@ -1314,7 +1312,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
         const variants = topic.categoryProducts.slice(0, 12);
         const lines = variants.map((item, idx) => (idx + 1) + '. ' + (getPriceReply(item, { freeDelivery: core.isFreeDeliveryProduct(item) }) || (item.name + '-এর দাম ক্যাটালগে উল্লেখ নেই।')));
         const suffix = topic.category === 'foglight'
-          ? '\n\nআপনি কিসের জন্য নিতে চাচ্ছেন—বাইক/ছোট গাড়ি নাকি কার/পিকআপ/বড় গাড়ি? জানালে ৫ লেন্স নাকি ১২ লেন্স আপনার জন্য সবচেয়ে ভালো ও নিরাপদ হবে বলে দেব 😊'
+          ? '\n\nআপনি কিসের জন্য নিতে চাচ্ছেন—বাইক/ছোট গাড়ি নাকি কার/পিকআপ/বড় গাড়ি? জানালে ৫ লেন্স নাকি ১২ লেন্স আপনার জন্য সবচেয়ে ভালো ও নিরাপদ হবে বলে দেব 😊'
           : (variants.length > 1 ? '\n\nআপনি কোন নির্দিষ্টটি নিতে চাচ্ছেন জানালে বিস্তারিত পরামর্শ দিতে পারব 😊' : '');
         await sendFacebookMessage(id, lines.join('\n') + suffix);
         return;
@@ -1346,7 +1344,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
     }
     if (reply.includes(HANDOVER_MARKER)) { await askHandoverConsent(id, 'AI requested human assistance', reply.replaceAll(HANDOVER_MARKER, '').trim()); return; }
     const previous = getPreviousAssistantReply(id, customerText);
-    if (previous && normalizeText(previous) === normalizeText(reply)) reply = 'আগের উত্তরে বিষয়টি জানিয়েছি। এর বাইরে আর কোনো প্রশ্ন থাকলে নির্দ্বিধায় জিজ্ঞেস করতে পারেন 😊';
+    if (previous && normalizeText(previous) === normalizeText(reply)) reply = 'আগের উত্তরে বিষয়টি জানিয়েছি। এর বাইরে আর কোনো প্রশ্ন থাকলে নির্দ্বিধায় জিজ্ঞেস করতে পারেন 😊';
     if (!getTakeoverState(id)) {
       const updatedTopic = core.getCurrentTopic(id);
       const finalReply = limitToFiveLines(aiHelper.appendSalesNudge(limitToFiveLines(reply), {
@@ -1626,4 +1624,124 @@ app.post('/webhook', async (req, res) => {
     for (const entry of req.body.entry || []) {
       for (const change of entry.changes || []) {
         if (change.field === 'feed' && change.value?.item === 'comment' && change.value?.verb === 'add') {
-          handleFeedComment(entry.id, change.value).catch(e => console.error('[Comment] Error:',
+          handleFeedComment(entry.id, change.value).catch(e => console.error('[Comment] Error:', e.message));
+        }
+      }
+      for (const event of entry.messaging || []) {
+        const senderId = event.sender?.id, message = event.message, messageId = message?.mid, receivedAt = Date.now();
+        if (message?.is_echo === true || message?.is_echo === 'true') { chatControlStats.echoEvents++; chatControlStats.lastEchoAt = new Date().toISOString(); await core.handlePageEcho(event, message); continue; }
+        if (event.call && senderId) {
+          await setTakeoverState(senderId, true, 'Incoming Messenger call event');
+          enqueueCustomerTask(senderId, async () => { await waitBeforeReply(senderId, receivedAt); await sendFacebookMessage(senderId, 'আপনার কলের অনুরোধের জন্য Human takeover চালু করা হয়েছে। দ্রুত সহায়তার জন্য সরাসরি কল করুন: ' + HELPLINE, { skipQuickFollowup: true }); });
+          continue;
+        }
+        if (event.referral && !message && senderId) {
+          const refCtx = extractAttachmentAndReferralContext(event, {});
+          if (refCtx.extraText) updateCustomerMemory(senderId, refCtx.extraText);
+          continue;
+        }
+        if (event.postback && senderId) {
+          cancelQuickFollowup(senderId);
+          const command = String(event.postback.payload || '').trim().toUpperCase();
+          if (command === 'HANDOVER_YES') { enqueueCustomerTask(senderId, async () => { await waitBeforeReply(senderId, receivedAt); await transferToHuman(senderId, 'Customer consented via postback'); }); continue; }
+          if (command === 'HANDOVER_NO') { enqueueCustomerTask(senderId, async () => { delete db.pendingHandover[String(senderId)]; saveStorage(); await waitBeforeReply(senderId, receivedAt); await sendFacebookMessage(senderId, 'ঠিক আছে, AI সহায়তা চালু থাকছে।'); }); continue; }
+          const refCtx = extractAttachmentAndReferralContext(event, {});
+          const buttonText = String(event.postback.title || event.postback.payload || '').normalize('NFKC').trim();
+          if (buttonText) messageBatcher.add(senderId, { senderId, text: buttonText, attachments: refCtx.extraImages, messageId: null, receivedAt, extraCtx: refCtx });
+          continue;
+        }
+        if (!message || message.is_echo || !senderId) continue;
+        if (messageId && !(await claimMessageId(messageId))) continue;
+
+        const text = String(message.text || message.quick_reply?.payload || '').normalize('NFKC').trim();
+        const extraCtx = extractAttachmentAndReferralContext(event, message);
+        const rawAttachments = message.attachments || [];
+        const hasRealImage = rawAttachments.some(a => a.type === 'image' && a.payload?.url);
+        const attachments = (!hasRealImage && extraCtx.extraImages.length) ? [...rawAttachments, ...extraCtx.extraImages] : rawAttachments;
+
+        core.noteQueuedCustomerText(senderId, text, receivedAt);
+        if (text && !attachments.length && /^\s*[.\/!#\u0964]/.test(text)) {
+          enqueueCustomerTask(senderId, () => handleIncomingMessage({ senderId, text, attachments, messageId, receivedAt, extraCtx, skipBatchWait: true }));
+        } else {
+          messageBatcher.add(senderId, { senderId, text, attachments, messageId, receivedAt, extraCtx });
+        }
+      }
+    }
+  } catch (err) { console.error('[Webhook] Processing error:', err.message); }
+});
+
+async function runEvalCases(cases) {
+  const results = [];
+  for (const c of cases.slice(0, 100)) {
+    const id = 'eval_' + crypto.randomUUID().slice(0, 8), turns = Array.isArray(c.turns) ? c.turns.map(String) : [String(c.text || '')], prev = evalCapture;
+    evalCapture = [];
+    try {
+      for (const t of turns) await processCustomerMessage(id, t, [], null);
+      const out = evalCapture.map(x => x.text).join('\n');
+      results.push({ name: c.name || turns.join(' → '), pass: (c.expectIncludes || []).every(s => out.includes(s)) && (c.expectNotIncludes || []).every(s => !out.includes(s)), reply: out.slice(0, 500) });
+    } catch (e) { results.push({ name: c.name || turns.join(' → '), pass: false, reply: 'ERROR: ' + e.message }); }
+    finally { evalCapture = prev; delete db.customers[id]; delete db.customerMemory[id]; delete db.orderDrafts[id]; delete db.pendingHandover[id]; customerHistory.delete(id); }
+  }
+  return results;
+}
+
+const routes = initRoutesAndCatalog(app, {
+  config: sharedConfig,
+  getProducts: () => products, setProducts: v => { products = v; },
+  getFaqs: () => faqs, setFaqs: v => { faqs = v; },
+  getCatalogExtras: () => catalogExtras, setCatalogExtras: v => { catalogExtras = v; },
+  getCatalogMeta: () => catalogMeta, setCatalogMeta: v => { catalogMeta = v; },
+  getCatalogDirty: () => catalogDirty, setCatalogDirty: v => { catalogDirty = v; },
+  getDb: () => db, getPool: () => pool, saveStorage,
+  getTakeoverState, setTakeoverState, setGlobalAiPause: core.setGlobalAiPause,
+  cancelFollowup: core.cancelFollowup, customerHasOrder: core.customerHasOrder,
+  findActiveProduct: core.findActiveProduct, getActiveCategory: core.getActiveCategory,
+  getCurrentTopic: core.getCurrentTopic, getCustomerMemory,
+  getProductMediaUrls: core.getProductMediaUrls, getHistory, sendFacebookMessage,
+  isDraftMode, isSelfLearningEnabled, getRolloutPercent, runEvalCases,
+  repairCustomerTopicsFromCatalog,
+  pruneStaleLearnedExamples: core.pruneStaleLearnedExamples,
+  learnFromInteraction: core.learnFromInteraction,
+  learnFromAdminReply: core.learnFromAdminReply
+});
+routes.loadLocalCatalog();
+
+// -----------------------------------------------------------------------------
+// Startup & Intervals
+// -----------------------------------------------------------------------------
+async function initOptionalServices() {
+  if (SENTRY_DSN) { try { sentry = require('@sentry/node'); sentry.init({ dsn: SENTRY_DSN, tracesSampleRate: 0 }); } catch (_) { sentry = null; } }
+  if (REDIS_URL) { try { const Redis = require('ioredis'); redisClient = new Redis(REDIS_URL, { maxRetriesPerRequest: 2, enableOfflineQueue: false }); } catch (_) { redisClient = null; } }
+}
+async function initDatabaseWithRetry() {
+  for (let attempt = 1; ; attempt++) {
+    try { await initDatabase(); return; }
+    catch (err) { console.error('[DB] Connection attempt ' + attempt + '/3 failed: ' + err.message); if (attempt >= 3) throw err; await sleep(3000 * attempt); }
+  }
+}
+async function startServer() {
+  await initDatabaseWithRetry();
+  await initOptionalServices();
+  chatControlStats.webhookSubscription = await routes.ensureMessengerWebhookSubscriptions();
+  routes.loadLocalCatalog();
+  await routes.pullCatalogFromGitHub(true);
+  const repaired = repairCustomerTopicsFromCatalog();
+  const pruned = core.pruneStaleLearnedExamples();
+  if (repaired || pruned) console.log(`[SELF-HEAL] Repaired ${repaired} customer topics, pruned ${pruned} stale learned examples`);
+  core.restoreFollowupTasks();
+  restoreQuickFollowups();
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log('[SERVER] ImpoTech Master Bot running on port ' + PORT);
+    console.log('[CATALOG] ' + products.length + ' products, ' + faqs.length + ' FAQs; replyDelay=' + REPLY_DELAY_MS + 'ms; quickFollowupMin=' + Math.round(QUICK_FOLLOWUP_DELAY_MS / 60000));
+    routes.startCatalogAutoRefresh();
+  });
+}
+startServer().catch(err => { console.error('[SERVER] Startup error:', err.message); process.exit(1); });
+setInterval(() => { const cutoff = Date.now() - DUPLICATE_WINDOW_MS; for (const [id, t] of processedMessageIds) if (t < cutoff) processedMessageIds.delete(id); }, 60000).unref();
+setInterval(() => {
+  for (const [id, task] of Object.entries(db.scheduledFollowups)) { if (!task || task.status !== 'PENDING') continue; if (getTakeoverState(id) || core.customerHasOrder(id)) { core.cancelFollowup(id); continue; } if (!followupTimers.has(id)) core.armFollowupTimer(id); }
+  for (const [id, task] of Object.entries(db.quickFollowups || {})) { if (!task || task.status !== 'PENDING') continue; if (getTakeoverState(id) || core.customerHasOrder(id)) { cancelQuickFollowup(id); continue; } if (!quickFollowupTimers.has(id)) armQuickFollowupTimer(id); }
+  if (pruneOldMemory()) saveStorage();
+}, FOLLOWUP_CHECK_INTERVAL_MS).unref();
+process.on('SIGTERM', async () => { try { await persistChain; if (pool) await pool.end(); } finally { process.exit(0); } });
+process.on('SIGINT', async () => { try { await persistChain; if (pool) await pool.end(); } finally { process.exit(0); } });
