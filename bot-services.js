@@ -183,7 +183,7 @@ function salvageStructuredFields(raw) {
 }
 
 // -----------------------------------------------------------------------------
-// Product Categories (Expanded Bangla Typos + Phonetic Matching)
+// Product Categories (Headlight-Safe Order & Strict Switch Detection)
 // -----------------------------------------------------------------------------
 const PRODUCT_CATEGORY_RULES = [
   {
@@ -192,42 +192,125 @@ const PRODUCT_CATEGORY_RULES = [
     pattern: /(?:angel\s*(?:s\s*)?wings?|angle\s*wings?|wings?\s*light|eagle\s*light|dana\s*light|এঞ্জেল\s*উইংস?|এনেজল\s*উইংস?|এন্জেল\s*উইংস?|এনজেল\s*উইংস?|এঙ্গেল\s*উইংস?|অ্যাঞ্জেল\s*উইংস?|এঞ্জল\s*উইংস?|এঞ্জেলউইং|এনেজল|ডানা\s*লাইট|ঈগল\s*লাইট|ইগল\s*লাইট)/i
   },
   {
-    key: 'foglight',
-    label: 'Fog Light',
-    pattern: /(?:fog\s*(?:lights?|lamps?)|foglights?|foglamps?|ফগ\s*(?:লাইট|ল্যাম্প)|ফোগ\s*(?:লাইট|ল্যাম্প)|ফক\s*(?:লাইট|ল্যাম্প)|ফগলাইট|স্পট\s*লাইট|স্পটলাইট|spotlight|(?:5|৫|12|১২)\s*(?:lens|লেন্স))/i
-  },
-  {
     key: 'headlight',
     label: 'Headlight',
     pattern: /(?:head\s*(?:lights?|lamps?)|headlights?|headlamps?|হেড\s*(?:লাইট|ল্যাম্প)|হ্যাড\s*লাইট|হেডলাইট|হেল্ডলাইট|\bh\s*4\b|এইচ\s*[৪4]|প্রজেক্টর\s*হেড|প্রজেকশন\s*(?:লাইট|হেড)|t9\s*h4)/i
+  },
+  {
+    key: 'foglight',
+    label: 'Fog Light',
+    pattern: /(?:fog\s*(?:lights?|lamps?)|foglights?|foglamps?|ফগ\s*(?:লাইট|ল্যাম্প)|ফোগ\s*(?:লাইট|ল্যাম্প)|ফক\s*(?:লাইট|ল্যাম্প)|ফগলাইট|স্পট\s*লাইট|স্পটলাইট|spotlight|(?:5|৫|12|১২)\s*(?:lens|লেন্স))/i
   }
 ];
+const STRICT_FOGLIGHT_RE = /(?:fog\s*(?:lights?|lamps?)|foglights?|foglamps?|ফগ\s*(?:লাইট|ল্যাম্প)?|ফোগ\s*(?:লাইট|ল্যাম্প)?|ফক\s*(?:লাইট|ল্যাম্প)|ফগলাইট|(?:5|৫|12|১২)\s*(?:lens|লেন্স))/i;
+
 function detectCategoryKeys(text = '') {
   const t = normalizeText(text);
   const keys = PRODUCT_CATEGORY_RULES.filter(rule => rule.pattern.test(t)).map(rule => rule.key);
   if (keys.length) return keys;
   const sk = banglaSkeleton(t);
   if (/(?:এনজল|উইঙস|ডন লইট|ইগল লইট)/.test(sk)) return ['angelwings'];
-  if (/(?:ফগ লইট|সপটলইট|(?:5|12)\s*লনস)/.test(sk)) return ['foglight'];
   if (/(?:হডলইট|হড লইট|পরজকটর|পরজকসন)/.test(sk)) return ['headlight'];
+  if (/(?:ফগ লইট|সপটলইট|(?:5|12)\s*লনস)/.test(sk)) return ['foglight'];
   return [];
 }
 function getCategoryLabel(key) { return PRODUCT_CATEGORY_RULES.find(r => r.key === key)?.label || key; }
 function getExplicitProductCategoryIntent(text = '') { return detectCategoryKeys(text)[0] || null; }
+
+function isStrongCategorySwitch(text = '', currentCategory = null) {
+  const t = normalizeText(text);
+  if (!t) return null;
+  if (PRODUCT_CATEGORY_RULES[0].pattern.test(t)) return currentCategory === 'angelwings' ? null : 'angelwings';
+  if (PRODUCT_CATEGORY_RULES[1].pattern.test(t)) return currentCategory === 'headlight' ? null : 'headlight';
+  if (STRICT_FOGLIGHT_RE.test(t)) return currentCategory === 'foglight' ? null : 'foglight';
+  return null;
+}
+
 function getProductCategoryKey(product) {
   if (!product) return null;
-  const text = [
-    product.name, product.category, product.brand, product.model,
+  const primaryText = [product.name, product.category, product.model].filter(Boolean).join(' ');
+  const primaryKeys = detectCategoryKeys(primaryText);
+  if (primaryKeys.length) return primaryKeys[0];
+  const secondaryText = [
+    product.brand,
     ...(Array.isArray(product.aliases) ? product.aliases : []),
     ...(Array.isArray(product.tags) ? product.tags : []),
     ...(Array.isArray(product.keywords) ? product.keywords : [])
   ].filter(Boolean).join(' ');
-  return detectCategoryKeys(text)[0] || null;
+  return detectCategoryKeys(secondaryText)[0] || null;
 }
 
 // -----------------------------------------------------------------------------
-// Consultative Sales Helpers (Vehicle Type, Colors, Price Objections, 12V Universal)
+// Customer Tone, Language & Shop Location Helpers
 // -----------------------------------------------------------------------------
+function detectCustomerTone(text = '') {
+  const raw = String(text || '').normalize('NFKC').trim();
+  const hasBangla = /[\u0980-\u09ff]/.test(raw);
+  const hasLatin = /[a-zA-Z]/.test(raw);
+  const t = normalizeText(raw);
+
+  let script = 'bangla';
+  if (hasBangla) {
+    script = 'bangla';
+  } else if (hasLatin) {
+    const banglishHits = /\b(?:vai|bhai|vaiya|bhaijan|koto|dam|daam|prise|taka|tk|lagbe|lagbo|hobe|hoba|nibo|nebo|kinbo|kinte|nite|ache|ase|ace|kothay|kivabe|kibhabe|kemne|aita|eita|eta|ota|chobi|sob|gadi|gari|bhalo|valo|kom|korbo|koren|din|den|dao|chai|cai|cacchi|dhonnobad|accha|thik|soho|shoho)\b/i.test(t);
+    script = banglishHits ? 'banglish' : 'english';
+  }
+
+  let register = 'friendly_bhai';
+  if (/বাজে|প্রতারণা|ফালতু|বিরক্ত|মিথ্যা|কেন\s*এত\s*দেরি|হুদায়|ফাউ|scam|fraud|fake|worst|useless|angry/i.test(t)) {
+    register = 'frustrated';
+  } else if (/\bsir\b|স্যার|আপনারা\s*কি|আপনাদের\s*(?:শপ|দোকান|পণ্য)|অনুগ্রহ/i.test(t)) {
+    register = 'formal_sir';
+  } else if (raw.length <= 24 && !/[?？].{15,}/.test(raw)) {
+    register = 'short_direct';
+  } else if (raw.length >= 45 || /ওয়াট|লুমেন|ভোল্ট|সকেট|কুলিং|ফ্যান|ফিটিং|কনভার্ট|AC|DC|warranty|spec|lumen|watt/i.test(raw)) {
+    register = 'detailed_curious';
+  }
+
+  const label = `${script}/${register}`;
+  return { script, register, label };
+}
+
+function isShopLocationQuestion(text = '') {
+  const t = normalizeText(text);
+  if (!t || extractAddress(text) || extractPhone(text)) return false;
+  if (/^(?:আমার\s*ঠিকানা|ঠিকানা\s*:|address\s*:)/i.test(t)) return false;
+  return /(?:where\s+(?:are\s+you|is\s+(?:your|the)\s+(?:shop|store|office|showroom|location))|your\s+location|shop\s+location|store\s+location|pickup\s+location|(?:শপ|দোকান|শোরুম|অফিস|লোকেশন|ঠিকানা)(?:টা|টি)?\s*(?:কোথায়|কই|কোন\s*জায়গায়)|কোথায়\s*(?:অবস্থিত|আপনাদের\s*(?:শপ|দোকান|অফিস)|এসে\s*(?:নিতে|নেওয়া|দেখা))|shop\s*kothay|kothay\s*(?:ace|ase|ache)|location\s*(?:kothay|koi|please|plz)?|সরাসরি\s*এসে\s*(?:নিতে|নেওয়া)\s*পারব)/i.test(t);
+}
+
+function buildShopLocationReply(tone = {}, activeProduct = null, activeCategory = null) {
+  const isEnglish = tone?.script === 'english';
+  const prodName = activeProduct ? shortProductName(activeProduct) : null;
+  if (isEnglish) {
+    let tail = 'Which lighting item are you looking for? Let me know and I can share the price, fitment, and details!';
+    if (activeCategory === 'headlight' || prodName?.includes('H4')) {
+      tail = 'For the H4 LED Mini Projector Headlight (1,099 BDT with FREE nationwide home delivery & 400-day replacement warranty), let me know your bike or car model so I can check exact fitment for you! 🏍️';
+    } else if (activeCategory === 'foglight') {
+      tail = 'For our universal fog lights, let me know if it is for a bike/small vehicle or a car/pickup so I can suggest the best lens option!';
+    } else if (activeCategory === 'angelwings') {
+      tail = 'For Angel Wings (650 BDT/pair), we have White, Red, and Blue in stock—which color do you prefer?';
+    }
+    return `We are located in Bhabanipur, Joydebpur, Gazipur. Since we operate online, we offer Cash on Delivery home delivery all across Bangladesh (you can also pick up directly after confirming with us).\n\n${tail}`;
+  }
+  let tail = 'আপনি কোন লাইটটি নিতে চাচ্ছেন জানালে আমি সঠিক তথ্য ও দাম জানিয়ে দিচ্ছি 😊';
+  if (activeCategory === 'headlight' || prodName?.includes('H4')) {
+    tail = 'H4 LED মিনি প্রজেক্টর হেডলাইটের দাম ১০৯৯ টাকা (সারাদেশে ফ্রি হোম ডেলিভারি ✅ ও ৪০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি)। আপনার বাইক বা গাড়ির মডেল নাম্বারটা জানালে সরাসরি ফিট হবে কি না এখনই চেক করে দিতে পারি 🏍️';
+  } else if (activeCategory === 'foglight') {
+    tail = 'ফগ লাইট সম্পর্কে জানতে চাইলে শুধু বলুন এটি কি বাইক/ছোট গাড়ি নাকি কার/পিকআপের জন্য নেবেন—তাহলে সঠিক লেন্সটি সাজেস্ট করে দেব 😊';
+  } else if (activeCategory === 'angelwings') {
+    tail = 'এঞ্জেল উইংস (৬৫০ টাকা জোড়া)-এর সাদা, লাল ও নীল কালার স্টকে আছে—আপনি কোন কালারটি নিতে চাচ্ছেন?';
+  }
+  return `আমাদের ঠিকানা: ভাওয়াল গড়, ভবানীপুর, জয়দেবপুর, গাজীপুর। আমরা সারাদেশে ক্যাশ অন ডেলিভারিতে হোম ডেলিভারি দিয়ে থাকি (অগ্রিম লাগে না, চাইলে গাজীপুর লোকেশনে এসেও নিতে পারবেন)।\n\n${tail}`;
+}
+
+// -----------------------------------------------------------------------------
+// Consultative Sales Helpers (Headlight Benefits, Vehicle Type, Colors, Objections)
+// -----------------------------------------------------------------------------
+function buildHeadlightBenefitsSnippet() {
+  return 'এই ৬০W ও ৮০০০ লুমেন H4 মিনি প্রজেক্টর হেডলাইটে লেজার স্পটলাইট প্রজেক্টর লেন্স থাকায় আলো না ছড়িয়ে সামনের রাস্তায় নিখুঁত ফোকাস দেয়—বিপরীত ড্রাইভারের চোখে ধাঁধা লাগে না। সাথে আছে সাইলেন্ট কুলিং ফ্যান, ওয়াটারপ্রুফ অ্যালুমিনিয়াম বডি ও ৪০০ দিনের রিপ্লেসমেন্ট গ্যারান্টি।';
+}
+
 function isPriceBargainObjection(text = '') {
   const t = normalizeText(text);
   return /(?:দাম|টাকা|প্রাইস|price|rate)\s*(?:কি\s*)?(?:একটু\s*)?(?:কমানো|কম\s*রাখা|কম\s*হবে|কমাতে|কমায়ে|কমিয়ে|কমাবেন|বেশি|বেশী)|(?:একটু|কিছু)\s*(?:কম\s*(?:রাখা|রাখেন|হবে|হবেনা|নেওয়া)|ডিসকাউন্ট|ছাড়|ছাড়)|ডিসকাউন্ট\s*(?:আছে|হবে|পাওয়া|পাব|দিবেন)|দাম\s*ফিক্সড|দাম(?:টা)?\s*অনেক\s*বেশি|komano\s*jabe|kom\s*(?:hobe|rakha|rakhben)|discount|last\s*price|fixed\s*price/i.test(t);
@@ -287,6 +370,59 @@ function buildUniversal12VFitmentReply(activeCategory, customerState = {}) {
 }
 
 // -----------------------------------------------------------------------------
+// Catalog Grounding Validator (For Self-Learning & Output Protection)
+// -----------------------------------------------------------------------------
+function isCatalogGroundedReply(replyText = '', products = [], faqs = [], catalogExtras = {}) {
+  const raw = String(replyText || '').normalize('NFKC').trim();
+  if (!raw || raw.length < 15 || raw.length > 850) return false;
+  if (/\[HANDOVER_REQUIRED\]|বুঝতে সমস্যা হচ্ছে|প্রশ্নটা বুঝতে|শনাক্ত করতে পারিনি|প্রতিনিধির কাছে হস্তান্তর|অর্ডারের তথ্য পেয়েছি|প্রতিনিধি শীঘ্রই যোগাযোগ করবেন/i.test(raw)) {
+    return false;
+  }
+
+  // Reject personal phones (except official support/WhatsApp)
+  const digitsPhones = bnToEnDigits(raw).match(/(?:\+?88[\s-]?)?01[3-9](?:[\s-]?\d){8}/g) || [];
+  for (const ph of digitsPhones) {
+    const clean = ph.replace(/\D/g, '').slice(-11);
+    if (clean !== '01884332067' && clean !== '09611042598') return false;
+  }
+
+  // Reject external / unverified URLs
+  const allowedUrls = new Set();
+  for (const p of products || []) {
+    for (const u of [...(p?.media?.images || []), ...(p?.media?.videos || [])]) allowedUrls.add(String(u).trim());
+  }
+  for (const u of extractUrls(raw)) {
+    if (!allowedUrls.has(u) && !isFacebookLink(u)) return false;
+  }
+
+  // Verify any mentioned currency prices against catalog products & delivery charges
+  const delivIn = Number(catalogExtras?.delivery?.insideGazipur ?? 50);
+  const delivOut = Number(catalogExtras?.delivery?.outsideGazipur ?? 100);
+  const validPrices = new Set([0, delivIn, delivOut]);
+  for (const p of products || []) {
+    const pr = Number(p?.price);
+    if (!Number.isFinite(pr) || pr <= 0) continue;
+    for (let q = 1; q <= 5; q++) {
+      validPrices.add(pr * q);
+      validPrices.add(pr * q + delivIn);
+      validPrices.add(pr * q + delivOut);
+    }
+  }
+  for (const f of faqs || []) {
+    const matches = bnToEnDigits(String(f?.answer || '')).match(/\d{2,5}/g) || [];
+    for (const m of matches) validPrices.add(Number(m));
+  }
+
+  const normalizedNums = bnToEnDigits(raw).replace(/,/g, '');
+  const moneyMatches = [...normalizedNums.matchAll(/(\d{2,6})\s*(?:টাকা|tk\b|taka\b|bdt\b|৳)/gi)];
+  for (const m of moneyMatches) {
+    const val = Number(m[1]);
+    if (!validPrices.has(val)) return false;
+  }
+  return true;
+}
+
+// -----------------------------------------------------------------------------
 // Orders, Billing, Phone & Address Parsing
 // -----------------------------------------------------------------------------
 const MAX_ORDER_QTY = 50;
@@ -332,7 +468,7 @@ function stripPhones(text = '') {
 function looksLikeQuestion(text = '') {
   const t = normalizeText(text);
   if (/[?？]/.test(String(text))) return true;
-  if (/(?:^|\s)(?:কি|কী|কত|কতো|কেমন|কীভাবে|কিভাবে|কোথায়|কখন|কেন|কোন|কোনটা)(?:\s|$)/.test(t)) return true;
+  if (/(?:^|\s)(?:কি|কী|কত|কতো|কেমন|কীভাবে|কিভাবে|কোথায়|কখন|কেন|কোন|কোনটা|where|what|how|why|when|which)(?:\s|$)/.test(t)) return true;
   return /মোট\s*বিল|বিল\s*(?:কত|কতো)|ডেলিভারি\s*চার্জ|দাম\s*(?:কত|কতো)|(?:কত|কতো)\s*টাকা|(?:কত|কতো)\s*(?:হবে|পড়বে|পরবে)|\bprice\b|\bbill\b|delivery\s*charge|how\s*much|total\s*cost|পাওয়া\s*যাবে|হবে\s*কি|যাবে\s*কি|আছে\s*কি|ফিট\s*হবে|লাগবে\s*কি/i.test(t);
 }
 const BD_PLACES_BN = ['ঢাকা','গাজীপুর','নারায়ণগঞ্জ','নরসিংদী','মানিকগঞ্জ','মুন্সিগঞ্জ','মুন্সীগঞ্জ','কিশোরগঞ্জ','টাঙ্গাইল','ফরিদপুর','গোপালগঞ্জ','মাদারীপুর','শরীয়তপুর','রাজবাড়ী','চট্টগ্রাম','কক্সবাজার','কুমিল্লা','ব্রাহ্মণবাড়িয়া','চাঁদপুর','ফেনী','নোয়াখালী','লক্ষ্মীপুর','খাগড়াছড়ি','রাঙ্গামাটি','রাঙামাটি','বান্দরবান','রাজশাহী','নাটোর','নওগাঁ','চাঁপাইনবাবগঞ্জ','পাবনা','সিরাজগঞ্জ','বগুড়া','বগুড়া','জয়পুরহাট','খুলনা','বাগেরহাট','সাতক্ষীরা','যশোর','ঝিনাইদহ','মাগুরা','নড়াইল','কুষ্টিয়া','চুয়াডাঙ্গা','মেহেরপুর','বরিশাল','ভোলা','পটুয়াখালী','পিরোজপুর','ঝালকাঠি','বরগুনা','সিলেট','মৌলভীবাজার','হবিগঞ্জ','সুনামগঞ্জ','রংপুর','দিনাজপুর','গাইবান্ধা','কুড়িগ্রাম','লালমনিরহাট','নীলফামারী','ঠাকুরগাঁও','পঞ্চগড়','ময়মনসিংহ','জামালপুর','নেত্রকোণা','শেরপুর','মিরপুর','উত্তরা','ধানমন্ডি','সাভার','টঙ্গী','আশুলিয়া','মোহাম্মদপুর','বাড্ডা','যাত্রাবাড়ী','গুলশান','বনানী','মতিঝিল','রামপুরা','খিলগাঁও','বসুন্ধরা','কেরানীগঞ্জ','ভবানীপুর','জয়দেবপুর','কোনাবাড়ি','শ্রীপুর','কালিয়াকৈর'];
@@ -538,7 +674,6 @@ HERO~Hero Splendor iSmart 110 (i3S)~Hero Splendor iSmart 110;Splendor iSmart 110
   return { id: index + 1, brand, model, aliases: String(aliases || '').split(';').filter(Boolean), years: String(years || '').trim(), cc: String(cc || '').trim(), socket: String(socket || '').trim(), fitment: String(fitment || '').trim(), ask: String(ask || '').trim(), specificRe };
 });
 
-// Bikes with factory-sealed LED headlight units (no H4 socket -> recommend Fog Light instead)
 const INCOMPATIBLE_HEADLIGHT_BIKES = [
   { name: 'Suzuki Gixxer FI ABS / Gixxer SF FI', re: /(?:gixxer|জিক্সার).*(?:fi|abs|250)|(?:fi|abs).*(?:gixxer|জিক্সার)/i },
   { name: 'Honda XBlade 160 / V2', re: /x\s*-?\s*blade|এক্স\s*ব্লেড|এক্সব্লেড/i },
@@ -559,7 +694,7 @@ function findIncompatibleHeadlightBike(text = '') {
 }
 
 function buildIncompatibleHeadlightReply(bikeName) {
-  return `না ভাই, ${bikeName} বাইকটিতে কোম্পানি থেকে স্টক অবস্থায় বিল্ট-ইন সিলড LED হেডলাইট ইউনিট থাকে এবং এতে আলাদা কোনো H4 বাল্ব সকেট নেই—তাই আমাদের H4 হেডলাইটটি সরাসরি লাগানো যাবে না।\nতবে আপনার বাইকের আলো দ্বিগুণ বাড়াতে আমাদের ইউনিভার্সাল **৫ লেন্স ফগ লাইট** (৪৫০ টাকা, ২০W, ২০০ দিনের ওয়ারেন্টি; গাজীপুরে ডেলিভারি ৫০ টাকা ও বাইরে ১০০ টাকা) বা **১২ লেন্স ফগ লাইট** (৭৫০ টাকা) সহজেই ফিট হবে! আপনি কি ফগ লাইট সম্পর্কে জানতে চান?`;
+  return `না ভাই, ${bikeName} বাইকটিতে কোম্পানি থেকে স্টক অবস্থায় বিল্ট-ইন সিলড LED হেডলাইট ইউনিট থাকে এবং এতে আলাদা কোনো H4 বাল্ব সকেট নেই—তাই আমাদের H4 হেডলাইটটি সরাসরি লাগানো যাবে না।\nতবে আপনার বাইকের আলো দ্বিগুণ বাড়াতে চাইলে আমাদের ইউনিভার্সাল ৫ লেন্স ফগ লাইট (৪৫০ টাকা, ২০W, ২০০ দিনের ওয়ারেন্টি) বা ১২ লেন্স ফগ লাইট (৭৫০ টাকা) সহজেই ফিট হবে। আপনি কি ফগ লাইট সম্পর্কে জানতে চান?`;
 }
 
 function compactVehicleText(value = '') {
@@ -595,13 +730,13 @@ function buildVehicleFitmentReply(row, year) {
   const name = describeVehicle(row, year);
   const socket = row.socket ? `Socket: ${row.socket}` : '';
   if (/DC Conversion Required/i.test(row.fitment)) {
-    const connection = /Direct Plug-and-Play/i.test(row.fitment) ? 'কনভার্সনের পরে Direct Plug-and-Play' : 'Direct Fit';
-    return `✅ আপনার ${name}-এর জন্য আমাদের তালিকা অনুযায়ী ${socket ? socket + '; ' : ''}${connection}।\n⚠️ শুধু একটি বিষয়: হেডলাইট লাগানোর আগে বাইকের AC supply-কে DC-তে convert করতে হবে।`;
+    const connection = /Direct Plug-and-Play/i.test(row.fitment) ? 'কনভার্সনের পরে Direct Plug-and-Play (তার কাটা ছাড়াই)' : 'Direct Fit';
+    return `✅ আপনার ${name}-এর জন্য ${socket ? socket + '; ' : ''}${connection} ফিট হবে।\n⚠️ শুধু একটি বিষয়: লাইট লাগানোর আগে বাইকের AC লাইনকে DC-তে কনভার্ট করে নিতে হবে, এতে আলো একদম স্টেবল ও দীর্ঘস্থায়ী হবে।`;
   }
   if (/Dust Cap Trim/i.test(row.fitment)) {
     return `✅ আপনার ${name}-এ H4 সকেটে ফিট হবে (${socket ? socket + '; ' : ''}Direct Fit, বাইক DC হওয়ায় সরাসরি জ্বলবে)। শুধু পেছনে মিনি ফ্যানের কারণে রাবার ডাস্ট ক্যাপটি সামান্য কেটে অ্যাডজাস্ট করে নিতে হতে পারে।`;
   }
-  if (/Direct Plug-and-Play/i.test(row.fitment)) return `✅ দারুণ! আপনার ${name}-এ আমাদের H4 হেডলাইট সরাসরি ফিট হবে (${socket ? socket + ', ' : ''}fitment: Direct Plug-and-Play; কোনো তার কাটা লাগবে না) 😊`;
+  if (/Direct Plug-and-Play/i.test(row.fitment)) return `✅ দারুণ! আপনার ${name}-এ আমাদের H4 হেডলাইট সরাসরি ফিট হবে (${socket ? socket + ', ' : ''}Direct Plug-and-Play; কোনো তার কাটা লাগবে না) 😊`;
   return `আপনার ${name} সম্পর্কে আমাদের তালিকায় ${socket ? socket + ' এবং ' : ''}fitment: ${row.fitment} উল্লেখ আছে।`;
 }
 function isVehicleHeadlightFitmentInquiry(currentText = '', recentContext = '', activeCategory = null) {
@@ -675,11 +810,11 @@ function productFacts(p) {
   return lines.slice(0, 25).join('\n') || 'অতিরিক্ত স্পেসিফিকেশন ক্যাটালগে নেই';
 }
 const SALES_AND_QUALITY_RULES = `
-৯) কনসাল্টেটিভ বিক্রয়ের আচরণ: প্রথমে গ্রাহকের প্রশ্নের সঠিক উত্তর দিন। দাম বলার সময় অবশ্যই ডেলিভারি চার্জ ও সর্বমোট টাকা উল্লেখ করুন (H4 হেডলাইট ফ্রি ডেলিভারি -> মোট ১০৯৯ টাকা; অন্য পণ্যে গাজীপুরে ৫০ টাকা ও বাইরে ১০০ টাকা)। কথায় কথায় ঠিকানা ও মোবাইল নম্বর চাইবেন না।
+৯) কনসাল্টেটিভ বিক্রয়ের আচরণ: প্রথমে গ্রাহকের প্রশ্নের সঠিক উত্তর দিন এবং তিনি যে পণ্যটি নিতে চাচ্ছেন তারই গুণগত মান, সুবিধা ও ওয়ারেন্টি তুলে ধরে সেল জেনারেট করুন। দাম বলার সময় অবশ্যই ডেলিভারি চার্জ ও সর্বমোট টাকা উল্লেখ করুন (H4 হেডলাইট ফ্রি ডেলিভারি -> মোট ১০৯৯ টাকা; অন্য পণ্যে গাজীপুরে ৫০ টাকা ও বাইরে ১০০ টাকা)। কথায় কথায় ঠিকানা ও মোবাইল নম্বর চাইবেন না।
 ১০) আপত্তি মোকাবিলা (দাম কমানো): দাম বেশি বা কমানো যাবে কি না বললে ভদ্রভাবে জানান দাম পূর্ব নির্ধারিত (Fixed); আমরা সরাসরি ইমপোর্টার, লোকাল থেকে সোর্স করি না—অন্যরা প্রায় দ্বিগুণ দামে বিক্রি করে; আর সাথে ওয়ারেন্টি ও টেস্ট করে নেওয়ার সুবিধা রয়েছে।
-১১) মেজাজ: গ্রাহক বিরক্ত বা রাগী হলে ছোট, শান্ত ও ক্ষমাপ্রার্থী ভাষায় উত্তর দিন।
-১২) নিশ্চয়তা: ক্যাটালগ বা FAQ-এ না থাকা তথ্য অনুমান করবেন না।
-১৩) একক-পণ্য ফোকাস: গ্রাহক যে পণ্য নিয়ে কথা বলছেন শুধু সেই পণ্য থেকেই সেল জেনারেট করুন। হেডলাইটের কাস্টমারকে ফগ লাইট সাজেস্ট করবেন না—শুধুমাত্র তার বাইকে H4 হেডলাইট ফিট না হলে তখনই ফগ লাইট সাজেস্ট করবেন। এঞ্জেল উইংস বা ফগ লাইটের ক্ষেত্রে বাইকের মডেল জানতে চাইবেন না।
+১১) মেজাজ ও টোন: গ্রাহক যেভাবে কথা বলবেন (বাংলা, Banglish, English; ভাই/স্যার; সংক্ষিপ্ত বা বিস্তারিত), সেই টোনেই উত্তর দিন। গ্রাহক বিরক্ত বা রাগী হলে শান্ত ও আন্তরিকভাবে উত্তর দিন।
+১২) কঠোর ক্যাটালগ সীমা: ক্যাটালগ বা FAQ-এ না থাকা কোনো তথ্য বা বাইরের কোনো পণ্যের উত্তর দেবেন না বা অনুমান করবেন না।
+১৩) কঠোর একক-পণ্য ফোকাস: গ্রাহক যে পণ্য নিয়ে কথা বলছেন শুধু সেই পণ্য থেকেই সেল জেনারেট করুন। হেডলাইটের কাস্টমারকে কখনো ফগ লাইট বা অন্য পণ্য সাজেস্ট করবেন না (একমাত্র তার বাইকে সিলড LED থাকায় H4 না বসলে তখনই বিনয়ের সাথে জানাবেন)। এঞ্জেল উইংস বা ফগ লাইটের ক্ষেত্রে বাইকের মডেল জানতে চাইবেন না।
 ১৪) সাধারণ টেক্সট: Messenger-এ Markdown দেখায় না; ** বা # ব্যবহার করবেন না।`;
 
 // -----------------------------------------------------------------------------
@@ -818,7 +953,8 @@ module.exports = {
   normalizeText, banglaSkeleton, editDistance, tokenFuzzyMatches, STOPWORDS, tokenize, bnToEnDigits, toBnDigitsSafe, simpleReply, limitToFiveLines, trimToSentence,
   scoreRecord, extractUrls, isFacebookLink, splitForMessenger, stripMessengerMarkdown, normalizeMessengerLinks,
   extractStructuredObject, salvageStructuredFields,
-  PRODUCT_CATEGORY_RULES, detectCategoryKeys, getCategoryLabel, getExplicitProductCategoryIntent, getProductCategoryKey,
+  PRODUCT_CATEGORY_RULES, detectCategoryKeys, getCategoryLabel, getExplicitProductCategoryIntent, isStrongCategorySwitch, getProductCategoryKey,
+  detectCustomerTone, isShopLocationQuestion, buildShopLocationReply, buildHeadlightBenefitsSnippet, isCatalogGroundedReply,
   isPriceBargainObjection, buildPriceBargainReply, extractVehicleTypePreference, extractAngelWingsColor,
   isUniversal12VFitmentQuestion, buildUniversal12VFitmentReply,
   MAX_ORDER_QTY, BANGLISH_ORDER_RE, HOWTO_WORDS_RE, ORDER_WORDS_RE, isExplicitOrderIntent, isHowToOrderQuestion, isYes, isNo,
