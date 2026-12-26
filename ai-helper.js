@@ -55,6 +55,17 @@ function inferCategoryFromProduct(p) {
   return null;
 }
 
+function resolveFreeDeliveryFlag(p, opts = {}) {
+  if (!p) return false;
+  if (typeof opts.freeDelivery === 'boolean') return opts.freeDelivery;
+  if (typeof opts.isFreeDelivery === 'function') return Boolean(opts.isFreeDelivery(p));
+  if (p.freeDelivery === false || String(p.freeDelivery).toLowerCase() === 'false') return false;
+  if (p.freeDelivery === true || String(p.freeDelivery).toLowerCase() === 'true') return true;
+  const freeIds = opts.delivery?.freeDeliveryProductIds;
+  if (Array.isArray(freeIds) && freeIds.map(String).includes(String(p.id))) return true;
+  return false;
+}
+
 // -----------------------------------------------------------------------------
 // 1. Message Sanitization & Parallel Vision Image Fetching
 // -----------------------------------------------------------------------------
@@ -264,7 +275,7 @@ async function callOpenRouterResilient({
 }
 
 // -----------------------------------------------------------------------------
-// 3. Sticker, Greeting, Thanks, Stock, Price (with Delivery & Total) & Media
+// 3. Sticker, Greeting, Thanks, Stock, Price (Live Catalog Delivery & Total) & Media
 // -----------------------------------------------------------------------------
 function isStickerAttachment(att) {
   if (!att || att.type !== 'image') return false;
@@ -307,11 +318,13 @@ function isGenericPriceQuestionV2(text = '') {
 function formatDeliverySummaryForProduct(p, opts = {}) {
   const unit = Number(p?.price);
   if (!Number.isFinite(unit)) return '';
-  const isFree = opts.freeDelivery === true || inferCategoryFromProduct(p) === 'headlight';
+  const isFree = resolveFreeDeliveryFlag(p, opts);
+  const inside = Number(opts.delivery?.insideGazipur ?? 50);
+  const outside = Number(opts.delivery?.outsideGazipur ?? 100);
   if (isFree) {
-    return `🚚 ডেলিভারি: সারাদেশে ফ্রি হোম ডেলিভারি ✅ (তাই সর্বমোট ${unit} টাকাই পড়বে, ক্যাশ অন ডেলিভারি—৪০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি)।`;
+    return `🚚 ডেলিভারি: সারাদেশে ফ্রি হোম ডেলিভারি ✅ (তাই সর্বমোট ${unit} টাকাই পড়বে, ক্যাশ অন ডেলিভারি—হাতে পেয়ে ১২V-এ চেক করে টাকা দেবেন)।`;
   }
-  return `🚚 হোম ডেলিভারি চার্জ: গাজীপুরের ভেতরে ৫০ টাকা (মোট ${unit + 50} টাকা) এবং বাইরে সারাদেশে ১০০ টাকা (মোট ${unit + 100} টাকা)—ক্যাশ অন ডেলিভারি, হাতে পেয়ে চেক করে টাকা দেবেন।`;
+  return `🚚 হোম ডেলিভারি চার্জ: গাজীপুরের ভেতরে ${inside} টাকা (মোট ${unit + inside} টাকা) এবং বাইরে সারাদেশে ${outside} টাকা (মোট ${unit + outside} টাকা)—ক্যাশ অন ডেলিভারি, হাতে পেয়ে চেক করে টাকা দেবেন।`;
 }
 
 function getPriceReplyV2(p, opts = {}) {
@@ -329,7 +342,7 @@ function isStockQuestion(text = '') {
   return /\b(available|avilable|availble|stock|stok|in\s*stock)\b|(?:^|\s)(?:ache|ase|ace|আছে|স্টক|পাবো|পাব)(?=$|\s|[?।!])|পাওয়া\s*যাবে|pawa\s*jabe|stock\s*(?:ache|ase|ace|status)|ki\s*ki\s*(?:light|product|item)?\s*(?:ache|ase|ace)|কী\s*কী\s*(?:লাইট|পণ্য|আইটেম)\s*আছে|কি\s*কি\s*(?:লাইট|পণ্য|আইটেম)\s*আছে/i.test(t);
 }
 
-function buildProductStockReply(p, products = []) {
+function buildProductStockReply(p, products = [], opts = {}) {
   if (!p) return null;
   const out = String(p.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK';
   const hasPrice = p.price !== undefined && p.price !== null && String(p.price).trim() !== '';
@@ -339,7 +352,7 @@ function buildProductStockReply(p, products = []) {
     return `দুঃখিত, ${p.name} বর্তমানে স্টকে নেই (Stock Out)। 😔${altLine}`;
   }
   const cat = inferCategoryFromProduct(p);
-  const deliveryLine = hasPrice ? formatDeliverySummaryForProduct(p) : '';
+  const deliveryLine = hasPrice ? formatDeliverySummaryForProduct(p, opts) : '';
   const follow = cat === 'headlight'
     ? 'আপনি এটি কোন বাইক বা গাড়ির জন্য নিচ্ছেন মডেল নাম্বার বললে ফিটমেন্ট চেক করে দিতে পারি 😊'
     : cat === 'foglight'
@@ -384,7 +397,7 @@ function isShortVisualReference(text = '') {
 // -----------------------------------------------------------------------------
 // 4. Strict Catalog Scoping, Consultative Sales Nudge, Follow-up & Fallback
 // -----------------------------------------------------------------------------
-function buildCatalogChoicesForAI(products = [], lockedProduct = null, lockedCategory = null) {
+function buildCatalogChoicesForAI(products = [], lockedProduct = null, lockedCategory = null, opts = {}) {
   let scoped = products;
   if (lockedProduct) {
     scoped = products.filter(p => String(p.id) === String(lockedProduct.id));
@@ -392,29 +405,42 @@ function buildCatalogChoicesForAI(products = [], lockedProduct = null, lockedCat
     const byCat = products.filter(p => inferCategoryFromProduct(p) === lockedCategory);
     if (byCat.length) scoped = byCat;
   }
-  return scoped.map(p => ({
-    id: String(p.id),
-    name: String(p.name || ''),
-    category: String(p.category || ''),
-    price: p.price ?? null,
-    stockStatus: p.stockStatus || (p.inStock === true ? 'IN_STOCK' : 'UNKNOWN'),
-    keywords: Array.isArray(p.keywords) ? p.keywords.slice(0, 6) : [],
-    specifications: Array.isArray(p.specifications) ? p.specifications.slice(0, 8) : [],
-    description: String(p.shortDescription || p.description || '').slice(0, 200)
-  }));
+  const insideGazipur = Number(opts.delivery?.insideGazipur ?? 50);
+  const outsideGazipur = Number(opts.delivery?.outsideGazipur ?? 100);
+  return scoped.map(p => {
+    const free = resolveFreeDeliveryFlag(p, opts);
+    const price = p.price ?? null;
+    const numPrice = Number(price);
+    return {
+      id: String(p.id),
+      name: String(p.name || ''),
+      category: String(p.category || ''),
+      price,
+      freeDelivery: free,
+      totalInsideGazipur: Number.isFinite(numPrice) ? (free ? numPrice : numPrice + insideGazipur) : null,
+      totalOutsideGazipur: Number.isFinite(numPrice) ? (free ? numPrice : numPrice + outsideGazipur) : null,
+      stockStatus: p.stockStatus || (p.inStock === true ? 'IN_STOCK' : 'UNKNOWN'),
+      keywords: Array.isArray(p.keywords) ? p.keywords.slice(0, 8) : [],
+      features: Array.isArray(p.features) ? p.features.slice(0, 6) : [],
+      specifications: Array.isArray(p.specifications) ? p.specifications.slice(0, 10) : [],
+      description: String(p.shortDescription || p.description || '').slice(0, 260)
+    };
+  });
 }
 
-function buildOfflineCatalogFallback({ text, products, activeProduct, relevantProducts, bestFaq }) {
+function buildOfflineCatalogFallback({ text, products, activeProduct, relevantProducts, bestFaq, delivery, isFreeDelivery }) {
   if (isPureGreeting(text, {})) return buildGreetingReply(text, products);
   if (isStockQuestion(text)) {
-    return activeProduct ? buildProductStockReply(activeProduct, products) : buildCatalogStockOverviewReply(products);
+    return activeProduct
+      ? buildProductStockReply(activeProduct, products, { delivery, isFreeDelivery })
+      : buildCatalogStockOverviewReply(products);
   }
   const target = activeProduct || (relevantProducts && relevantProducts.length === 1 ? relevantProducts[0] : null);
   if (target) {
     const out = String(target.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK';
     const priceLine = target.price ? `দাম: ${target.price} টাকা` : '';
     const stockLine = out ? 'স্টক: বর্তমানে স্টকে নেই' : 'স্টক: ইন স্টক ✅';
-    const deliveryLine = (!out && target.price) ? formatDeliverySummaryForProduct(target) : '';
+    const deliveryLine = (!out && target.price) ? formatDeliverySummaryForProduct(target, { delivery, isFreeDelivery }) : '';
     const desc = String(target.shortDescription || target.description || '').slice(0, 180);
     const cat = inferCategoryFromProduct(target);
     const nudge = out ? '' : (
@@ -440,7 +466,7 @@ function appendSalesNudge(reply, {
   const base = String(reply || '').trim();
   if (!base || hasOrderDraft) return base;
   if (/[?？]/.test(base.split('\n').slice(-2).join('\n'))) return base;
-  if (/(?:ঠিকানা|মোবাইল|অর্ডার\s*কর|অর্ডার\s*দিতে|মডেল\s*(?:নাম্বার|জানান|বলুন)|কোন\s*কালার|কিসের\s*জন্য)/i.test(base)) return base;
+  if (/(?:ঠিকানা|মোবাইল|অর্ডার\s*কর|অর্ডার\s*দিতে|মডেল\s*(?:নাম্বার|জানান|বলুন)|কোন\s*কালার|কিসের\s*জন্য|পরিষ্কার\s*ছবি|পণ্যের\s*নাম)/i.test(base)) return base;
 
   const t = defaultNormalize(customerText);
   if (!t || /^(?:না|no|nah|nope|ধন্যবাদ|thanks?|thank you|ok|okay|ঠিক আছে|আচ্ছা|bye)/i.test(t)) return base;
@@ -452,7 +478,7 @@ function appendSalesNudge(reply, {
 
   if (category === 'headlight') {
     if (!customerState?.vehicleModelName) {
-      nudge = 'এটি ৬০W ও ৮০০০ লুমেন লেজার মিনি প্রজেক্টর হেডলাইট—রাস্তায় নিখুঁত ফোকাস দেয় ও বিপরীত ড্রাইভারের চোখে ধাঁধা লাগে না। আপনার বাইক বা গাড়ির মডেল নাম্বারটা জানালে সরাসরি ফিট হবে কি না এখনই চেক করে দিতে পারি 🏍️';
+      nudge = 'আপনার বাইক বা গাড়ির মডেল নাম্বারটা জানালে এটি সরাসরি ফিট হবে কি না এখনই চেক করে দিতে পারি 🏍️';
     } else if (forceSoftOrderPrompt || msgCount >= 2) {
       nudge = 'আপনার আর কোনো কিছু জানার আছে, নাকি এটি অর্ডার করতে চাচ্ছেন?';
     }
@@ -475,20 +501,25 @@ function appendSalesNudge(reply, {
   return nudge ? `${base}\n\n${nudge}` : base;
 }
 
-function buildQuickFollowupMessage({ activeProduct = null, activeCategory = null, orderDraft = null, customerState = null } = {}) {
+function buildQuickFollowupMessage({ activeProduct = null, activeCategory = null, orderDraft = null, customerState = null, products = [] } = {}) {
   if (orderDraft) {
     return 'ভাই, আপনার অর্ডারটি কনফার্ম করতে চাইলে যখন সুবিধা হয় বাকি তথ্যটুকু (ঠিকানা/মোবাইল নম্বর) পাঠালেই হবে 😊 কোনো অগ্রিম টাকা লাগবে না।';
   }
   const cat = inferCategoryFromProduct(activeProduct) || activeCategory;
   if (cat === 'headlight') {
     if (!customerState?.vehicleModelName) {
-      return 'ভাই, আপনার বাইক বা গাড়ির মডেল নাম্বারটা জানালে H4 হেডলাইটটি সরাসরি ফিট হবে কি না এখনই চেক করে দিতে পারতাম 😊';
+      return `ভাই, আপনার বাইক বা গাড়ির মডেল নাম্বারটা জানালে ${shortName(activeProduct || { name: 'হেডলাইট' })}টি সরাসরি ফিট হবে কি না এখনই চেক করে দিতে পারতাম 😊`;
     }
-    return `ভাই, ${shortName(activeProduct || { name: 'H4 প্রজেক্টর হেডলাইট' })} সম্পর্কে আর কিছু জানার থাকলে নির্দ্বিধায় জিজ্ঞেস করতে পারেন 😊`;
+    return `ভাই, ${shortName(activeProduct || { name: 'প্রজেক্টর হেডলাইট' })} সম্পর্কে আর কিছু জানার থাকলে নির্দ্বিধায় জিজ্ঞেস করতে পারেন 😊`;
   }
   if (cat === 'foglight') {
     if (!customerState?.vehicleCategory) {
-      return 'ভাই, আপনি কোন বাইক বা গাড়ির জন্য ফগ লাইট খুঁজছেন জানালে ৫ লেন্স নাকি ১২ লেন্স সবচেয়ে ভালো হবে সাজেস্ট করে দিতাম 😊';
+      const fogNames = (products || [])
+        .filter(p => inferCategoryFromProduct(p) === 'foglight' && String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK')
+        .map(shortName)
+        .slice(0, 2);
+      const optionTxt = fogNames.length >= 2 ? fogNames.join(' নাকি ') : 'কোন ফগ লাইটটি';
+      return `ভাই, আপনি কোন বাইক বা গাড়ির জন্য ফগ লাইট খুঁজছেন জানালে ${optionTxt} সবচেয়ে ভালো হবে সাজেস্ট করে দিতাম 😊`;
     }
     return 'ভাই, ফগ লাইটের আলো, ওয়ারেন্টি বা ডেলিভারি নিয়ে আর কোনো প্রশ্ন থাকলে জানাতে পারেন 😊';
   }
@@ -502,7 +533,7 @@ function buildQuickFollowupMessage({ activeProduct = null, activeCategory = null
 }
 
 // -----------------------------------------------------------------------------
-// 5. Fast Multi-Message Batcher (Combines quick split messages like "Bike" + "Discover 100cc")
+// 5. Fast Multi-Message Batcher
 // -----------------------------------------------------------------------------
 function createMessageBatcher({ getDelayMs, onTyping, onFlush }) {
   const batches = new Map();
@@ -551,6 +582,7 @@ module.exports = {
   isPureThanksOrAck,
   isPriceQuestionV2,
   isGenericPriceQuestionV2,
+  formatDeliverySummaryForProduct,
   getPriceReplyV2,
   isStockQuestion,
   buildProductStockReply,
