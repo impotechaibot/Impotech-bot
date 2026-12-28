@@ -9,7 +9,7 @@ const {
   isFacebookLink, detectCategoryKeys, getCategoryLabel, getExplicitProductCategoryIntent, isStrongCategorySwitch, getProductCategoryKey,
   detectCustomerTone, buildHeadlightBenefitsSnippet, isCatalogGroundedReply, extractAngelWingsColor,
   MAX_ORDER_QTY, isExplicitOrderIntent, isHowToOrderQuestion, isNo,
-  extractPhone, stripPhones, looksLikeQuestion, cleanAddress, extractAddress,
+  extractPhone, stripPhones, looksLikeQuestion, BD_PLACE_RE, cleanAddress, extractAddress,
   extractQuantity, getDeliveryFee, shortProductName,
   VEHICLE_FITMENT_DATA, findIncompatibleHeadlightBike, buildIncompatibleHeadlightReply,
   compactVehicleText, findVehicleCompatibility, vehicleVariantSpecified,
@@ -198,7 +198,10 @@ module.exports = function initBotCore(ctx) {
     const namedProduct = findExactProduct(answer, false);
     if (topic.product && namedProduct && String(namedProduct.id) !== String(topic.product.id)) return true;
     const faqCategories = detectCategoryKeys(faqText);
-    if (topic.category && faqCategories.length && !faqCategories.includes(topic.category)) return true;
+    if (topic.category && faqCategories.length) {
+      // Reject FAQs that mention a different category (prevents multi-product FAQs from leaking fog light to headlight)
+      if (!faqCategories.includes(topic.category) || faqCategories.some(cat => cat !== topic.category)) return true;
+    }
     return false;
   }
   function findRelevantFaqs(query, topic = null) {
@@ -208,7 +211,9 @@ module.exports = function initBotCore(ctx) {
         if (topic?.category) {
           const faqText = [faq?.question, faq?.q, faq?.answer, ...(Array.isArray(faq?.keywords) ? faq.keywords : [])].filter(Boolean).join(' ');
           const faqCats = detectCategoryKeys(faqText);
-          if (faqCats.length && !faqCats.includes(topic.category)) return { faq, score: 0 };
+          if (faqCats.length && (!faqCats.includes(topic.category) || faqCats.some(cat => cat !== topic.category))) {
+            return { faq, score: 0 };
+          }
         }
         if (topic?.product && score >= 8 && faq?.productId && String(faq.productId) === String(topic.product.id)) score += 10;
         return { faq, score };
@@ -442,7 +447,7 @@ module.exports = function initBotCore(ctx) {
   }
 
   // ---------------------------------------------------------------------------
-  // 3. Vehicle Fitment & Consultative Sales Helpers
+  // 3. Vehicle Fitment, Live Delivery & Single-Product Sales Helpers
   // ---------------------------------------------------------------------------
   const SALES_CLOSER_RE = /^(?:ধন্যবাদ|থ্যাংকস|থ্যাঙ্ক|thanks?|thank you|ok|okay|ঠিক আছে|আচ্ছা|bye|বাই|আল্লাহ হাফেজ)(?:\s|$)/i;
   const LIGHT_PRODUCT_RE = /লাইট|হেডলাইট|বাল্ব|প্রজেক্টর|ফগ|স্পট|light|lamp|headlight|bulb|projector|led|fog|spot|drl/i;
@@ -609,24 +614,46 @@ module.exports = function initBotCore(ctx) {
       return `${base}\n\n${pick.text}`;
     } catch (err) { console.error('[Sales] question skipped:', err.message); return reply; }
   }
+
   function buildHeadlightConfirmTail() {
-    return buildHeadlightBenefitsSnippet() + '\nH4 LED মিনি প্রজেক্টর হেডলাইটের দাম ১০৯৯ টাকা (সারাদেশে ফ্রি হোম ডেলিভারি ✅, হাতে পেয়ে ১২V-এ চেক করে টাকা দেবেন)।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?';
+    const h4Prod = ctx.getProducts().find(p => getProductCategoryKey(p) === 'headlight');
+    const deliv = ctx.getCatalogExtras()?.delivery || {};
+    const inside = Number(deliv.insideGazipur ?? 50);
+    const outside = Number(deliv.outsideGazipur ?? 100);
+    const snippet = buildHeadlightBenefitsSnippet(h4Prod || null);
+    if (h4Prod && h4Prod.price !== undefined && h4Prod.price !== null && String(h4Prod.price).trim() !== '') {
+      const isFree = isFreeDeliveryProduct(h4Prod);
+      const unit = Number(h4Prod.price);
+      const delivInfo = isFree
+        ? `সারাদেশে ফ্রি হোম ডেলিভারি ✅ (সর্বমোট ${unit} টাকা, হাতে পেয়ে ১২V-এ চেক করে টাকা দেবেন)`
+        : `ডেলিভারি গাজীপুরে ${inside} টাকা (মোট ${unit + inside} টাকা) ও বাইরে ${outside} টাকা (মোট ${unit + outside} টাকা), হাতে পেয়ে ১২V-এ চেক করে টাকা দেবেন`;
+      return `${snippet}\n${shortProductName(h4Prod)}-এর দাম ${h4Prod.price} টাকা (${delivInfo})।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?`;
+    }
+    return `${snippet}\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আরও কিছু জানার আছে?`;
   }
+
   function formatFitmentFaqReply(senderId, faq) {
     const ans = String(faq?.answer || '').trim();
     const isIncompatible = /^\s*না\b/.test(ans);
     if (isIncompatible) {
-      return `${ans}\nতবে আপনার বাইকের আলো দ্বিগুণ বাড়াতে চাইলে আমাদের ইউনিভার্সাল ৫ লেন্স ফগ লাইট (৪৫০ টাকা, ২০W, ২০০ দিনের ওয়ারেন্টি) বা ১২ লেন্স ফগ লাইট (৭৫০ টাকা) সহজেই ফিট হবে। আপনি কি ফগ লাইট সম্পর্কে জানতে চান?`;
+      if (config.SUGGESTIONS_ENABLED === true) {
+        const fogProds = ctx.getProducts().filter(p => getProductCategoryKey(p) === 'foglight' && String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK');
+        if (fogProds.length) {
+          return `${ans}\nতবে আপনার বাইকের আলো বাড়াতে চাইলে ইউনিভার্সাল ${fogProds.map(p => `${shortProductName(p)} (${p.price} টাকা)`).join(' বা ')} ফিট করতে পারেন।`;
+        }
+      }
+      return ans;
     }
-    const h4Prod = ctx.getProducts().find(p => String(p.id) === 'prod_00953669');
+    const h4Prod = ctx.getProducts().find(p => getProductCategoryKey(p) === 'headlight');
     if (h4Prod) rememberActiveProduct(senderId, h4Prod);
     return `${ans}\n${buildHeadlightConfirmTail()}`;
   }
+
   function buildFitmentAnswerWithQuestion(senderId, customerText, fitmentContext) {
-    const unknownModelReply = `${VEHICLE_FITMENT_HANDOFF_REPLY}\nবাইক/গাড়ির পুরো নাম, সাল অথবা বর্তমান হেডলাইট সকেটের একটি ছবি পাঠান — আমরা এখনই নিশ্চিত করে জানাব! 📸`;
+    const unknownModelReply = `${VEHICLE_FITMENT_HANDOFF_REPLY}\nআপনার বাইক বা গাড়ির পুরো নাম, সাল অথবা বর্তমান হেডলাইট সকেটের একটি ছবি পাঠান — আমরা এখনই মিলিয়ে নিশ্চিত করে জানাব! 📸`;
     const incomp = findIncompatibleHeadlightBike(customerText);
     if (incomp) {
-      return buildIncompatibleHeadlightReply(incomp);
+      return buildIncompatibleHeadlightReply(incomp, { allowSuggestions: config.SUGGESTIONS_ENABLED, products: ctx.getProducts() });
     }
     const directRow = findVehicleCompatibility(customerText);
     const family = directRow ? null : findVehicleFamilyHint(customerText);
@@ -639,7 +666,7 @@ module.exports = function initBotCore(ctx) {
     }
     const row = directRow || getKnownVehicleCompatibility(senderId, customerText, fitmentContext);
     if (row) {
-      const h4Prod = ctx.getProducts().find(p => String(p.id) === 'prod_00953669');
+      const h4Prod = ctx.getProducts().find(p => getProductCategoryKey(p) === 'headlight');
       if (h4Prod) rememberActiveProduct(senderId, h4Prod);
       return `${buildVehicleFitmentReply(row)}\n${buildHeadlightConfirmTail()}`;
     }
@@ -648,17 +675,45 @@ module.exports = function initBotCore(ctx) {
     return unknownModelReply;
   }
 
+  function buildDynamicDeliveryReply(product = null, customerText = '') {
+    const extras = ctx.getCatalogExtras() || {};
+    const deliv = extras.delivery || {};
+    const inside = Number(deliv.insideGazipur ?? 50);
+    const outside = Number(deliv.outsideGazipur ?? 100);
+    const timeIn = deliv.timeInside || '১-২ কার্যদিবস';
+    const timeOut = deliv.timeOutside || '২-৩ কার্যদিবস';
+    const allProducts = ctx.getProducts();
+
+    if (product) {
+      const free = isFreeDeliveryProduct(product);
+      const unit = Number(product.price);
+      const hasPrice = Number.isFinite(unit) && unit > 0;
+      if (free) {
+        return `জ্বি ভাই, ${shortProductName(product)}-এ সারাদেশে ফ্রি হোম ডেলিভারি ✅ (${timeIn} গাজীপুরে ও ${timeOut} সারাদেশে)।${hasPrice ? ` তাই সর্বমোট ${unit} টাকাই পড়বে—কোনো অগ্রিম টাকা ছাড়া ক্যাশ অন ডেলিভারিতে হাতে পেয়ে ১২V লাইনে জ্বালিয়ে চেক করে টাকা দেবেন।` : ''}`;
+      }
+      const feeInText = hasPrice ? ` (মোট ${unit + inside} টাকা)` : '';
+      const feeOutText = hasPrice ? ` (মোট ${unit + outside} টাকা)` : '';
+      return `${shortProductName(product)}-এর ডেলিভারি চার্জ গাজীপুরের ভেতরে ${inside} টাকা${feeInText} [${timeIn}] এবং গাজীপুরের বাইরে সারাদেশে ${outside} টাকা${feeOutText} [${timeOut}]। কোনো অগ্রিম টাকা লাগবে না—ক্যাশ অন ডেলিভারিতে প্রোডাক্ট হাতে পেয়ে চেক করে টাকা দেবেন।`;
+    }
+
+    const freeProducts = allProducts.filter(p => isFreeDeliveryProduct(p));
+    const freeLine = freeProducts.length
+      ? `শুধুমাত্র ${freeProducts.map(shortProductName).join(', ')}-এ সারাদেশে ফ্রি হোম ডেলিভারি ✅ রয়েছে।`
+      : 'বর্তমানে কোনো পণ্যেই আলাদা ফ্রি ডেলিভারি অফার নেই।';
+    return `আমাদের ডেলিভারি চার্জ গাজীপুরের ভেতরে ${inside} টাকা (${timeIn}) এবং গাজীপুরের বাইরে সারাদেশে ${outside} টাকা (${timeOut})।\n${freeLine}\nএকসাথে একাধিক পণ্য নিলেও ডেলিভারি চার্জ একবারই প্রযোজ্য এবং কোনো অগ্রিম টাকা ছাড়াই ক্যাশ অন ডেলিভারিতে হাতে পেয়ে চেক করে টাকা দিতে পারবেন।`;
+  }
+
   // ---------------------------------------------------------------------------
-  // 4. Catalog-Grounded Self-Learning Engine (Auto-Learns Q&A & Tone)
+  // 4. Catalog-Grounded Self-Learning Engine (Learns Q&A & Admin Tone/Style)
   // ---------------------------------------------------------------------------
   function learnFromInteraction({ senderId = null, question = '', answer = '', source = 'self_learned_ai', product = null, category = null, tone = null } = {}) {
     try {
       if (typeof ctx.isSelfLearningEnabled === 'function' && !ctx.isSelfLearningEnabled()) return null;
       const q = String(question || '').normalize('NFKC').trim();
       const a = String(answer || '').normalize('NFKC').trim();
-      if (!q || q.length < 4 || q.length > 300 || !a) return null;
+      if (!q || q.length < 3 || q.length > 350 || !a) return null;
       if (/^\s*[.\/!#\u0964]/.test(q) || extractPhone(q) || extractAddress(q)) return null;
-      if (!isCatalogGroundedReply(a, ctx.getProducts(), ctx.getFaqs(), ctx.getCatalogExtras())) return null;
+      if (!isCatalogGroundedReply(a, ctx.getProducts(), ctx.getFaqs(), ctx.getCatalogExtras(), { source, isFreeDelivery: isFreeDeliveryProduct, product })) return null;
 
       let linkedProduct = product || findExactProduct(a, false) || findExactProduct(q, false) || (senderId ? findActiveProduct(senderId) : null);
       let linkedCategory = linkedProduct ? getProductCategoryKey(linkedProduct) : (category || detectCategoryKeys(`${q} ${a}`)[0] || 'GENERAL');
@@ -681,9 +736,9 @@ module.exports = function initBotCore(ctx) {
         if (source === 'admin_reply') {
           existing.answer = a;
           existing.source = 'admin_reply';
-          existing.score = Math.min(20, Number(existing.score || 0) + 2);
+          existing.score = Math.min(25, Number(existing.score || 0) + 3);
         } else {
-          existing.score = Math.min(20, Number(existing.score || 0) + 1);
+          existing.score = Math.min(25, Number(existing.score || 0) + 1);
           existing.positiveOutcomes = Number(existing.positiveOutcomes || 0) + 1;
         }
         existing.tone = toneInfo.label;
@@ -704,15 +759,15 @@ module.exports = function initBotCore(ctx) {
         script: toneInfo.script,
         register: toneInfo.register,
         source,
-        score: source === 'admin_reply' ? 4 : 2,
+        score: source === 'admin_reply' ? 6 : 2,
         uses: 0,
         positiveOutcomes: source === 'self_learned_ai' ? 1 : 0,
         at: nowIso
       };
       db.learnedExamples.push(entry);
-      if (db.learnedExamples.length > 250) {
+      if (db.learnedExamples.length > 300) {
         db.learnedExamples.sort((x, y) => (Number(y.score || 0) - Number(x.score || 0)) || (Date.parse(y.at || 0) - Date.parse(x.at || 0)));
-        db.learnedExamples.splice(250);
+        db.learnedExamples.splice(300);
       }
       ctx.saveStorage();
       return entry;
@@ -726,20 +781,22 @@ module.exports = function initBotCore(ctx) {
     try {
       if (typeof ctx.isSelfLearningEnabled === 'function' && !ctx.isSelfLearningEnabled()) return null;
       const a = String(adminText || '').normalize('NFKC').trim();
-      if (!a || a.length < 15 || /^\s*[.\/!#\u0964]/.test(a)) return null;
-      if (!isCatalogGroundedReply(a, ctx.getProducts(), ctx.getFaqs(), ctx.getCatalogExtras())) return null;
+      if (!a || a.length < 8 || /^\s*[.\/!#\u0964]/.test(a)) return null;
 
       const hist = ctx.getHistory(senderId);
-      let customerQuestion = '';
+      const qParts = [];
       for (let i = hist.length - 1; i >= 0; i--) {
         if (hist[i].role === 'user') {
           const txt = String(hist[i].text || '').trim();
-          if (txt && !txt.startsWith('[') && txt.length >= 4 && !extractPhone(txt) && !extractAddress(txt)) {
-            customerQuestion = txt;
-            break;
+          if (txt && !txt.startsWith('[') && txt.length >= 3 && !extractPhone(txt) && !extractAddress(txt)) {
+            qParts.unshift(txt);
+            if (qParts.length >= 2) break;
           }
+        } else if (qParts.length) {
+          break;
         }
       }
+      const customerQuestion = qParts.join(' | ').trim();
       if (!customerQuestion) return null;
       const topic = getCurrentTopic(senderId);
       return learnFromInteraction({
@@ -769,7 +826,8 @@ module.exports = function initBotCore(ctx) {
     for (const e of list) {
       if (!e?.question || !e?.answer || Number(e.score || 0) <= -2) continue;
       if (e.productId && !prods.some(p => String(p.id) === String(e.productId))) continue;
-      if (!isCatalogGroundedReply(e.answer, prods, allFaqs, extras)) continue;
+      const linkedP = e.productId ? prods.find(p => String(p.id) === String(e.productId)) : null;
+      if (!isCatalogGroundedReply(e.answer, prods, allFaqs, extras, { source: e.source, isFreeDelivery: isFreeDeliveryProduct, product: linkedP })) continue;
 
       if (activePid) {
         const matchesProduct = e.productId && String(e.productId) === activePid;
@@ -781,14 +839,24 @@ module.exports = function initBotCore(ctx) {
 
       const sim = scoreRecord(query, e, ['question']);
       const toneBonus = (tone?.script && e.script === tone.script ? 4 : 0) + (tone?.register && e.register === tone.register ? 2 : 0);
-      const sourceBonus = e.source === 'admin_reply' ? 5 : 2;
-      const total = sim + toneBonus + sourceBonus + Math.min(Number(e.score || 0), 10);
-      if (sim >= 8 || (activePid && String(e.productId) === activePid && toneBonus >= 4)) {
+      const sourceBonus = e.source === 'admin_reply' ? 10 : 2;
+      const total = sim + toneBonus + sourceBonus + Math.min(Number(e.score || 0), 12);
+      if (sim >= 6 || (e.source === 'admin_reply' && toneBonus >= 4) || (activePid && String(e.productId) === activePid && toneBonus >= 4)) {
         ranked.push({ e, total });
       }
     }
     ranked.sort((a, b) => b.total - a.total);
     return ranked.slice(0, limit).map(x => x.e);
+  }
+
+  function getAdminStyleSamples(limit = 3) {
+    const list = Array.isArray(ctx.getDb().learnedExamples) ? ctx.getDb().learnedExamples : [];
+    const prods = ctx.getProducts(), allFaqs = ctx.getFaqs(), extras = ctx.getCatalogExtras();
+    return list
+      .filter(e => e?.source === 'admin_reply' && e.question && e.answer && Number(e.score || 0) > 0)
+      .filter(e => isCatalogGroundedReply(e.answer, prods, allFaqs, extras, { source: 'admin_reply', isFreeDelivery: isFreeDeliveryProduct }))
+      .sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0))
+      .slice(0, limit);
   }
 
   function recordLearnedOutcome(learnedId, helpful = true) {
@@ -800,7 +868,7 @@ module.exports = function initBotCore(ctx) {
     const item = db.learnedExamples[idx];
     item.uses = Number(item.uses || 0) + 1;
     if (helpful) {
-      item.score = Math.min(20, Number(item.score || 0) + 1);
+      item.score = Math.min(25, Number(item.score || 0) + 1);
       item.positiveOutcomes = Number(item.positiveOutcomes || 0) + 1;
     } else {
       item.score = Number(item.score || 0) - 2;
@@ -818,7 +886,8 @@ module.exports = function initBotCore(ctx) {
     db.learnedExamples = db.learnedExamples.filter(e => {
       if (!e?.question || !e?.answer) return false;
       if (e.productId && !validIds.has(String(e.productId))) return false;
-      return isCatalogGroundedReply(e.answer, prods, allFaqs, extras);
+      const linkedP = e.productId ? prods.find(p => String(p.id) === String(e.productId)) : null;
+      return isCatalogGroundedReply(e.answer, prods, allFaqs, extras, { source: e.source, isFreeDelivery: isFreeDeliveryProduct, product: linkedP });
     });
     const removed = before - db.learnedExamples.length;
     if (removed > 0) ctx.saveStorage();
@@ -857,21 +926,18 @@ module.exports = function initBotCore(ctx) {
   }
   function isFreeDeliveryProduct(p) {
     if (!p) return false;
+    if (p.freeDelivery === false || String(p.freeDelivery).toLowerCase() === 'false') return false;
     if (p.freeDelivery === true || String(p.freeDelivery).toLowerCase() === 'true') return true;
-    const pNameNorm = normalizeText(shortProductName(p));
-    return ctx.getFaqs().some(f => {
-      const q = String(f.question || f.q || ''), a = String(f.answer || '');
-      if (!/ডেলিভারি|delivery/i.test(q) || !/ফ্রি|ফ্রী|free/i.test(a) || /^\s*(?:না|no)\b/i.test(a)) return false;
-      if (String(f?.productId ?? '') === String(p.id)) return true;
-      return pNameNorm.length >= 4 && normalizeText(a).includes(pNameNorm) && /শুধু|only/i.test(a);
-    });
+    const freeIds = ctx.getCatalogExtras()?.delivery?.freeDeliveryProductIds;
+    if (Array.isArray(freeIds) && freeIds.map(String).includes(String(p.id))) return true;
+    return false;
   }
   function createMessengerOrder(senderId, draft, messageId) {
     const db = ctx.getDb(), id = String(senderId || '').trim();
     if (!id) throw new Error('Customer sender ID is required');
     if (messageId) { const existing = db.orders.find(o => o.sourceMessageId === messageId); if (existing) return { order: existing, created: false }; }
     const customer = db.customers[id] || {}, product = draft.product;
-    const quantity = Math.min(MAX_ORDER_QTY, Math.max(1, Number(draft.quantity) || 1)), unitPrice = Number(product?.price), hasPrice = product?.price !== undefined && product?.price !== null && String(product.price).trim() !== '' && Number.isFinite(unitPrice) && unitPrice >= 0, subtotal = hasPrice ? unitPrice * quantity : null, deliveryFee = isFreeDeliveryProduct(product) ? 0 : getDeliveryFee(draft.address || customer.address || ''), total = subtotal !== null && deliveryFee !== null ? subtotal + deliveryFee : null;
+    const quantity = Math.min(MAX_ORDER_QTY, Math.max(1, Number(draft.quantity) || 1)), unitPrice = Number(product?.price), hasPrice = product?.price !== undefined && product?.price !== null && String(product.price).trim() !== '' && Number.isFinite(unitPrice) && unitPrice >= 0, subtotal = hasPrice ? unitPrice * quantity : null, deliveryFee = isFreeDeliveryProduct(product) ? 0 : getDeliveryFee(draft.address || customer.address || '', ctx.getCatalogExtras()?.delivery), total = subtotal !== null && deliveryFee !== null ? subtotal + deliveryFee : null;
     const selectedColor = draft.color || (getProductCategoryKey(product) === 'angelwings' ? customer.preferredColor : null) || null;
     const order = { id: 'order_' + crypto.randomUUID(), senderId: id, customerId: id, customerName: customer.name || `Customer ${id.slice(-4)}`, customerPhone: draft.phone || customer.phone || null, customerAddress: draft.address || customer.address || null, productId: product?.id || null, productName: product?.name || null, productPrice: product?.price ?? null, color: selectedColor, quantity, subtotal, deliveryFee, total, billingCurrency: 'BDT', customerMessage: draft.customerMessage || '', source: 'MESSENGER', sourceMessageId: messageId || null, status: 'PENDING_CONFIRMATION', humanTakeover: true, createdAt: new Date().toISOString() };
     db.orders.push(order); ctx.ensureCustomer(id);
@@ -890,7 +956,8 @@ module.exports = function initBotCore(ctx) {
       customerMessage: (draft.notes || []).join(' | ') || text
     }, messageId);
     delete db.orderDrafts[id]; delete db.pendingHandover[id];
-    await ctx.setTakeoverState(id, true, 'Order details received (address + mobile number)');
+    const pauseOpts = config.HUMAN_REPLY_PAUSE_MS > 0 ? { expiresInMs: config.HUMAN_REPLY_PAUSE_MS } : {};
+    await ctx.setTakeoverState(id, true, 'Order details received (address + mobile number)', pauseOpts);
     if (!created) return true;
     const fee = order.deliveryFee === 0 ? 'ফ্রি' : (order.deliveryFee === null || order.deliveryFee === undefined ? 'ঠিকানা অনুযায়ী' : `${order.deliveryFee} টাকা`);
     const lines = ['ধন্যবাদ! আপনার অর্ডারের তথ্য পেয়েছি। ✅', `পণ্য: ${shortProductName(product)}${order.color ? ` (${order.color})` : ''} × ${order.quantity}`];
@@ -997,7 +1064,7 @@ module.exports = function initBotCore(ctx) {
   }
   function buildFollowupText(senderId) {
     const p = findActiveProduct(senderId);
-    if (p) return `${p.name} সম্পর্কে আপনার কোনো প্রশ্ন থাকলে জানাবেন। ছবি, ভিডিও বা ডেলিভারি সম্পর্কেও জিজ্ঞেস করতে পারেন 😊`;
+    if (p) return `${shortProductName(p)} সম্পর্কে আপনার কোনো প্রশ্ন থাকলে জানাবেন। ছবি, ভিডিও বা ডেলিভারি সম্পর্কেও জিজ্ঞেস করতে পারেন 😊`;
     return config.FOLLOWUP_MESSAGE;
   }
   async function executeFollowup(senderId) {
@@ -1198,8 +1265,8 @@ module.exports = function initBotCore(ctx) {
     markServed, alreadyServedMedia, isMediaOfferLine, customerAskedMediaBefore, sendCurrentMedia,
     rememberVehicleModel, getKnownVehicleCompatibility,
     setPendingVehicleAsk, resolvePendingVehicleAnswer, noteQueuedCustomerText, findVehicleFromSplitMessages, shouldHoldForSplitVehicleMessage, savedRecentVehicleRow,
-    appendSalesQuestion, formatFitmentFaqReply, buildHeadlightConfirmTail, buildFitmentAnswerWithQuestion,
-    learnFromInteraction, learnFromAdminReply, selectRelevantLearnedExamples, recordLearnedOutcome, pruneStaleLearnedExamples,
+    appendSalesQuestion, formatFitmentFaqReply, buildHeadlightConfirmTail, buildFitmentAnswerWithQuestion, buildDynamicDeliveryReply,
+    learnFromInteraction, learnFromAdminReply, selectRelevantLearnedExamples, getAdminStyleSamples, recordLearnedOutcome, pruneStaleLearnedExamples,
     getOrderDraft, customerHasOrder, isFreeDeliveryProduct, finalizeOrder, handleOrderFlow,
     cancelFollowup, scheduleFollowup, armFollowupTimer, restoreFollowupTasks,
     setGlobalAiPause, handleAdminChatCommand, handlePageEcho
