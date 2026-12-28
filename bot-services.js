@@ -177,9 +177,9 @@ function salvageStructuredFields(raw) {
     if (!m) return undefined;
     try { return JSON.parse(m[1]); } catch (_) { return undefined; }
   };
-  const reply = grab('reply'), productId = grab('productId'), imageDescription = grab('imageDescription'), confidence = grab('confidence');
-  if (reply === undefined && productId === undefined) return null;
-  return { reply, productId, imageDescription, confidence };
+  const reply = grab('reply'), productId = grab('productId'), imageDescription = grab('imageDescription'), confidence = grab('confidence'), imageMatchStatus = grab('imageMatchStatus');
+  if (reply === undefined && productId === undefined && imageMatchStatus === undefined) return null;
+  return { reply, productId, imageDescription, confidence, imageMatchStatus };
 }
 
 // -----------------------------------------------------------------------------
@@ -241,6 +241,121 @@ function getProductCategoryKey(product) {
 }
 
 // -----------------------------------------------------------------------------
+// Catalog-Verified Universal vs Non-Universal Fitment & Out-of-Catalog Detection
+// -----------------------------------------------------------------------------
+function isProductUniversalFitment(product, faqs = []) {
+  if (!product) return { universal: false, reason: 'No product', voltageRange: null, hasBracket: false, hasTape: false, noSwitchInBox: false };
+  const specsText = (Array.isArray(product.specifications) ? product.specifications : [])
+    .map(s => (s && typeof s === 'object') ? Object.values(s).join(' ') : String(s || '')).join(' ');
+  const featuresText = (Array.isArray(product.features) ? product.features : []).join(' ');
+  const kwText = [...(Array.isArray(product.keywords) ? product.keywords : []), ...(Array.isArray(product.tags) ? product.tags : [])].join(' ');
+  const linkedFaqText = (faqs || [])
+    .filter(f => String(f?.productId || '') === String(product.id))
+    .map(f => `${f.question || ''} ${f.answer || ''}`).join(' ');
+  const fullText = [product.name, product.shortDescription, product.description, specsText, featuresText, kwText, linkedFaqText].filter(Boolean).join(' ');
+  const norm = bnToEnDigits(fullText).toLowerCase();
+
+  const voltageMatch = norm.match(/(\d{1,2}\s*v\s*[-–—]\s*\d{2}\s*v\s*(?:dc)?|\d{1,2}\s*ভোল্ট\s*থেকে\s*\d{2}\s*ভোল্ট)/i);
+  const voltageRange = voltageMatch ? voltageMatch[1].toUpperCase() : null;
+  const hasBracket = /ব্র্যাকেট|bracket|নাট|বল্ট|বোল্ট|nut|bolt|ক্ল্যাম্প|clamp/i.test(fullText);
+  const hasTape = /ডাবল\s*সাইডেড\s*টেপ|double\s*sided\s*tape/i.test(fullText);
+  const noSwitchInBox = /সুইচ\s*থাকবে\s*না|আলাদা\s*সুইচ\s*থাকে\s*না/i.test(fullText);
+
+  if (typeof product.universal === 'boolean') {
+    return {
+      universal: product.universal,
+      reason: product.universal ? 'Catalog marked universal' : 'Catalog marked socket/model specific',
+      voltageRange, hasBracket, hasTape, noSwitchInBox
+    };
+  }
+
+  const requiresDedicatedSocket = /(?:সকেট\s*টাইপ\s*:\s*h4|h4\s*dedicated\s*plug|hs1|হ্যালোজেন\s*সকেটে|বিল্ট-ইন\s*সিলড)/i.test(norm);
+  const hasUniversalClaim = /(?:universal|ইউনিভার্সাল|সব\s*(?:মোটরসাইকেল|বাইক|ধরনের\s*মোটরসাইকেল)|প্রায়\s*সব\s*ধরণের\s*মোটরসাইকেল|12v\s*[-–]\s*80v|9v\s*(?:[-–]|থেকে)\s*45v)/i.test(norm);
+
+  const universal = !requiresDedicatedSocket && hasUniversalClaim;
+  return {
+    universal,
+    reason: universal ? 'Universal DC fitment in catalog specs' : (requiresDedicatedSocket ? 'Requires H4/HS1 socket' : 'Check model compatibility'),
+    voltageRange, hasBracket, hasTape, noSwitchInBox
+  };
+}
+
+function buildSmartUniversalCustomizationReply(product, vehicleText = '', tone = {}, opts = {}) {
+  const isEnglish = tone?.script === 'english';
+  const fit = isProductUniversalFitment(product, opts.faqs || []);
+  const name = shortProductName(product);
+  const volt = fit.voltageRange || (getProductCategoryKey(product) === 'angelwings' ? '9V–45V DC' : '12V–80V DC');
+  const unit = Number(product?.price);
+  const hasPrice = Number.isFinite(unit) && unit > 0;
+  const delivery = opts.delivery || {};
+  const isFree = typeof opts.isFreeDelivery === 'function' ? opts.isFreeDelivery(product) : (product?.freeDelivery === true);
+  const inside = Number(delivery.insideGazipur ?? 50);
+  const outside = Number(delivery.outsideGazipur ?? 100);
+
+  if (isEnglish) {
+    const mount = fit.hasTape
+      ? 'It comes with mounting brackets/screws and double-sided tape so you can mount it on the handle, bumper, or frame easily.'
+      : (fit.hasBracket ? 'It includes a mounting bracket with nuts & bolts so you can install it cleanly without cutting main wiring.' : '');
+    const pricePart = hasPrice
+      ? (isFree ? `Price: ${unit} BDT (Free nationwide home delivery).` : `Price: ${unit} BDT (Delivery: ${inside} BDT inside Gazipur -> total ${unit + inside} BDT, ${outside} BDT outside -> total ${unit + outside} BDT).`)
+      : '';
+    return `Yes! ${name} is completely Universal (${volt}), so it fits almost any bike, scooter, e-bike, van, auto, CNG, car, or pickup with a 12V/24V DC battery supply.\n${mount} (Note: No separate on/off switch is included in the box; connecting via a switch/harness keeps wiring safe.)\n${pricePart}`.trim();
+  }
+
+  const mountTip = fit.hasTape
+    ? 'বক্সের সাথেই ফিটিংয়ের জন্য নাট-বোল্ট, ক্ল্যাম্প ও ডাবল সাইডেড টেপ দেওয়া থাকে—তাই মূল তার না কেটে হ্যান্ডেল, বাম্পার বা বডির সুবিধাজনক জায়গায় সহজেই কাস্টমাইজ করে সেট করতে পারবেন।'
+    : (fit.hasBracket
+      ? 'বক্সের সাথেই মাউন্টিং ব্র্যাকেট, নাট ও বোল্ট দেওয়া থাকে—মূল ওয়্যারিং না কেটে আলাদা অন-অফ সুইচ বা হারনেস দিয়ে বাইক, ভ্যান বা গাড়ির সুবিধাজনক জায়গায় সহজেই ফিটিং করতে পারবেন (বক্সের সাথে আলাদা সুইচ থাকে না)।'
+      : 'এটি ১২V ব্যাটারি সংযোগে সহজেই কাস্টমাইজ করে সেট করা যায়।');
+
+  const priceBlock = hasPrice
+    ? (isFree
+      ? `মূল্য: ${unit} টাকা (সারাদেশে ফ্রি হোম ডেলিভারি ✅, ক্যাশ অন ডেলিভারি)।`
+      : `মূল্য: ${unit} টাকা | ডেলিভারি: গাজীপুরে ${inside} টাকা (মোট ${unit + inside} টাকা), বাইরে ${outside} টাকা (মোট ${unit + outside} টাকা)—ক্যাশ অন ডেলিভারি।`)
+    : '';
+
+  return [
+    `জ্বি ভাই, ${name} সম্পূর্ণ ইউনিভার্সাল (${volt})—যেহেতু আপনার বাহনে ১২V/২৪V ডিসি ব্যাটারি লাইন আছে, তাই যেকোনো বাইক, স্কুটার, ই-বাইক, ভ্যান, অটো, সিএনজি, কার বা পিকআপে অনায়াসে ফিট হবে।`,
+    mountTip,
+    priceBlock
+  ].filter(Boolean).join('\n');
+}
+
+const OUT_OF_CATALOG_PATTERNS = [
+  { label: 'হর্ন (Horn)', re: /(?:^|\s)(?:horn|হর্ন|হর্ণ|প্যাঁপু|বাঁশি)(?=$|\s|[.,?!।])/i },
+  { label: 'হেলমেট (Helmet)', re: /(?:^|\s)(?:helmet|হেলমেট)(?=$|\s|[.,?!।])/i },
+  { label: 'ইন্ডিকেটর / সিগন্যাল লাইট', re: /(?:indicator|ইন্ডিকেটর|সিগন্যাল\s*লাইট|ব্লিঙ্কার|blinker)/i },
+  { label: 'টেইল / ব্রেক লাইট', re: /(?:tail\s*light|brake\s*light|back\s*light|টেইল\s*লাইট|ব্রেক\s*লাইট|ব্যাক\s*লাইট)/i },
+  { label: 'H7 / H1 / H11 / BA20D বাল্ব', re: /\b(?:h1|h3|h7|h8|h9|h11|hb3|hb4|9005|9006|ba20d|p15d|hs5)\b|এইচ\s*[১৩৭৮৯]|বিএ\s*২০/i },
+  { label: 'ভিন্ন লেন্সের ফগ লাইট (যেমন ২/৩/৪/৬/৯ লেন্স)', re: /(?:2|3|4|6|7|8|9|10|16|২|৩|৪|৬|৭|৮|৯|১০|১৬)\s*(?:lens|লেন্স)/i },
+  { label: 'টায়ার / রিম লাইট', re: /(?:tyre|tire|rim\s*light|টায়ার|টায়ার|রিম\s*লাইট|চাকার\s*লাইট)/i },
+  { label: 'চেইন / লুব / ইঞ্জিন অয়েল', re: /(?:chain\s*lube|engine\s*oil|মবিল|ইঞ্জিন\s*অয়েল|ইঞ্জিন\s*অয়েল|চেইন\s*স্প্রে)/i },
+  { label: 'আলাদা সুইচ / রিলে / হোল্ডার / লক / মিটার / লুকিং গ্লাস', re: /(?:looking\s*glass|side\s*mirror|লুকিং\s*গ্লাস|সাইড\s*মিরর|ডিস্ক\s*লক|disc\s*lock|gps\s*tracker|জিপিএস\s*ট্র্যাকার|ব্যাটারি\s*চার্জার|battery\s*charger)/i }
+];
+
+function detectOutOfCatalogProductRequest(text = '', products = [], faqs = []) {
+  const t = normalizeText(bnToEnDigits(text));
+  if (!t) return null;
+  if (detectCategoryKeys(t).length > 0) return null;
+  for (const rule of OUT_OF_CATALOG_PATTERNS) {
+    if (rule.re.test(t)) {
+      const matchedCatalog = (products || []).some(p => scoreRecord(t, p, ['name', 'aliases', 'keywords', 'tags']) >= 18);
+      if (!matchedCatalog) return { outOfCatalog: true, requestedItem: rule.label };
+    }
+  }
+  return null;
+}
+
+function buildOutOfCatalogTextReply(requestedItem = '', tone = {}) {
+  const isEnglish = tone?.script === 'english';
+  if (isEnglish) {
+    return `Sorry, ${requestedItem || 'this item'} is currently not available in our shop/catalog. We only supply the automobile & bike LED lighting items listed in our catalog. Let us know if you need info on any of those!`;
+  }
+  const itemText = requestedItem ? `${requestedItem} ` : 'এই পণ্যটি ';
+  return `দুঃখিত ভাই, ${itemText}বর্তমানে আমাদের শপে বা ক্যাটালগে নেই। আমরা শুধুমাত্র আমাদের ক্যাটালগে থাকা নির্দিষ্ট বাইক ও গাড়ির এলইডি লাইটগুলোই সরবরাহ করি। ক্যাটালগের কোনো লাইট সম্পর্কে জানতে চাইলে নাম লিখে জানাতে পারেন 😊`;
+}
+
+// -----------------------------------------------------------------------------
 // Customer Tone, Language & Shop Location Helpers (Catalog-Driven)
 // -----------------------------------------------------------------------------
 function detectCustomerTone(text = '') {
@@ -293,28 +408,28 @@ function buildShopLocationReply(tone = {}, activeProduct = null, activeCategory 
   const isFree = targetProd ? checkFree(targetProd) : false;
 
   if (isEnglish) {
-    let tail = 'Which lighting item are you looking for? Let me know and I can share the price, fitment, and details!';
+    let tail = 'Let me know if you need any further details!';
     if (activeCategory === 'headlight' || getProductCategoryKey(targetProd) === 'headlight') {
       const delivEn = isFree ? 'FREE nationwide home delivery' : `home delivery (${inside} BDT inside Gazipur / ${outside} BDT nationwide)`;
-      tail = `For ${prodName || 'our H4 LED Mini Projector Headlight'}${prodPrice ? ` (${prodPrice} BDT with ${delivEn})` : ''}, let me know your bike or car model so I can check exact fitment for you! 🏍️`;
+      tail = `For ${prodName || 'our H4 LED Mini Projector Headlight'}${prodPrice ? ` (${prodPrice} BDT with ${delivEn})` : ''}, let me know your bike or car model so I can check exact H4 fitment for you! 🏍️`;
     } else if (activeCategory === 'foglight') {
-      tail = 'For our universal fog lights, let me know if it is for a bike/small vehicle or a car/pickup so I can suggest the best lens option!';
+      tail = 'For our universal fog lights, let me know if it is for a bike/small vehicle or a car/pickup if you want help choosing the lens!';
     } else if (activeCategory === 'angelwings') {
       const awProd = targetProd || products.find(p => getProductCategoryKey(p) === 'angelwings');
       const awPrice = awProd?.price ? ` (${awProd.price} BDT/pair)` : '';
-      tail = `For Angel Wings${awPrice}, we have White, Red, and Blue in stock—which color do you prefer?`;
+      tail = `For Angel Wings${awPrice}, we have White, Red, and Blue in stock—let me know which color you prefer!`;
     }
     return `We are located in Bhabanipur, Joydebpur, Gazipur. Since we operate online, we offer Cash on Delivery home delivery all across Bangladesh (you can also pick up directly after confirming with us).\n\n${tail}`;
   }
 
-  let tail = 'আপনি কোন লাইটটি নিতে চাচ্ছেন জানালে আমি সঠিক তথ্য ও দাম জানিয়ে দিচ্ছি 😊';
+  let tail = 'আর কোনো তথ্য জানার থাকলে জিজ্ঞেস করতে পারেন 😊';
   if (activeCategory === 'headlight' || getProductCategoryKey(targetProd) === 'headlight') {
     const delivBn = isFree
       ? 'সারাদেশে ফ্রি হোম ডেলিভারি ✅'
       : `ডেলিভারি গাজীপুরে ${inside} টাকা ও বাইরে ${outside} টাকা`;
     tail = `${prodName || 'H4 LED মিনি প্রজেক্টর হেডলাইট'}${prodPrice ? `-এর দাম ${prodPrice} টাকা (${delivBn})` : ''}। আপনার বাইক বা গাড়ির মডেল নাম্বারটা জানালে সরাসরি ফিট হবে কি না এখনই চেক করে দিতে পারি 🏍️`;
   } else if (activeCategory === 'foglight') {
-    tail = 'ফগ লাইট সম্পর্কে জানতে চাইলে শুধু বলুন এটি কি বাইক/ছোট গাড়ি নাকি কার/পিকআপের জন্য নেবেন—তাহলে সঠিক লেন্সটি সাজেস্ট করে দেব 😊';
+    tail = 'আমাদের ফগ লাইটগুলো ইউনিভার্সাল (১২V–৮০V DC)—কিসের জন্য নেবেন জানালে সঠিক লেন্সের তথ্য দিতে পারি 😊';
   } else if (activeCategory === 'angelwings') {
     const awProd = targetProd || products.find(p => getProductCategoryKey(p) === 'angelwings');
     const awPrice = awProd?.price ? ` (${awProd.price} টাকা জোড়া)` : '';
@@ -327,10 +442,14 @@ function buildShopLocationReply(tone = {}, activeProduct = null, activeCategory 
 // Consultative Sales Helpers (Catalog-Driven Prices & Free Delivery)
 // -----------------------------------------------------------------------------
 function buildHeadlightBenefitsSnippet(product = null) {
-  if (product && Array.isArray(product.features) && product.features.length) {
-    return `${shortProductName(product)}—${product.features.slice(0, 3).join(', ')}।`;
+  if (product) {
+    const specs = Array.isArray(product.specifications) ? product.specifications : [];
+    const watt = specs.find(s => /watt|পাওয়ার/i.test(String(s))) || '60W';
+    const lumen = specs.find(s => /lumen|ব্রাইটনেস/i.test(String(s))) || '8000 Lumens';
+    const feats = Array.isArray(product.features) && product.features.length ? product.features.slice(0, 3).join(', ') : '';
+    if (feats) return `${shortProductName(product)} (${watt}, ${lumen})—${feats}।`;
   }
-  return 'এই ৬০W ও ৮০০০ লুমেন H4 মিনি প্রজেক্টর হেডলাইটে লেজার স্পটলাইট প্রজেক্টর লেন্স থাকায় আলো না ছড়িয়ে সামনের রাস্তায় নিখুঁত ফোকাস দেয়—বিপরীত ড্রাইভারের চোখে ধাঁধা লাগে না। সাথে আছে সাইলেন্ট কুলিং ফ্যান, ওয়াটারপ্রুফ অ্যালুমিনিয়াম বডি ও ৪০০ দিনের রিপ্লেসমেন্ট গ্যারান্টি।';
+  return 'এই H4 মিনি প্রজেক্টর হেডলাইটে লেজার স্পটলাইট প্রজেক্টর লেন্স থাকায় আলো না ছড়িয়ে সামনের রাস্তায় নিখুঁত ফোকাস দেয়—বিপরীত ড্রাইভারের চোখে ধাঁধা লাগে না। সাথে আছে সাইলেন্ট কুলিং ফ্যান, ওয়াটারপ্রুফ অ্যালুমিনিয়াম বডি ও ৪০০ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি।';
 }
 
 function isPriceBargainObjection(text = '') {
@@ -338,7 +457,10 @@ function isPriceBargainObjection(text = '') {
   return /(?:দাম|টাকা|প্রাইস|price|rate)\s*(?:কি\s*)?(?:একটু\s*)?(?:কমানো|কম\s*রাখা|কম\s*হবে|কমাতে|কমায়ে|কমিয়ে|কমাবেন|বেশি|বেশী)|(?:একটু|কিছু)\s*(?:কম\s*(?:রাখা|রাখেন|হবে|হবেনা|নেওয়া)|ডিসকাউন্ট|ছাড়|ছাড়)|ডিসকাউন্ট\s*(?:আছে|হবে|পাওয়া|পাব|দিবেন)|দাম\s*ফিক্সড|দাম(?:টা)?\s*অনেক\s*বেশি|komano\s*jabe|kom\s*(?:hobe|rakha|rakhben)|discount|last\s*price|fixed\s*price/i.test(t);
 }
 
-function buildPriceBargainReply() {
+function buildPriceBargainReply(tone = {}) {
+  if (tone?.script === 'english') {
+    return 'Sir, our price is fixed from the beginning so we cannot lower it. We import directly from China (never source locally), while other sellers sell the same item at almost double the price. You also get replacement warranty and can test it on a 12V line in front of the deliveryman before paying.';
+  }
   return 'ভাইজান, আমাদের দাম পূর্ব থেকেই নির্ধারিত (Fixed), তাই কমানো সম্ভব না। আমরা সরাসরি চায়না থেকে নিজেরাই ইমপোর্ট করি—লোকাল মার্কেট থেকে কোনো মাল সোর্স করি না।\nঅন্যান্য সেলাররা এই একই মানের লাইট প্রায় দ্বিগুণ দামে বিক্রি করে, কিন্তু আমরা সরাসরি ইমপোর্টার হওয়ায় একদম সর্বনিম্ন দামে দিচ্ছি। সাথে পাচ্ছেন রিপ্লেসমেন্ট ওয়ারেন্টি ও ডেলিভারিম্যানের সামনে ১২V লাইনে জ্বালিয়ে চেক করে নেওয়ার সুবিধা।';
 }
 
@@ -374,7 +496,7 @@ function isUniversal12VFitmentQuestion(text = '', activeCategory = null) {
   if (!['foglight', 'angelwings'].includes(activeCategory)) return false;
   const t = normalizeText(text);
   if (/(?:দাম|মূল্য|price|কত\s*টাকা|কতো|বিল|bill|delivery|ডেলিভারি)/i.test(t)) return false;
-  return /(?:ফিট|ফিটিং|লাগবে|লাগানো\s*যাবে|লাগাতে\s*পারব|চলবে|সাপোর্ট|সেট\s*হবে|বসবে|সব\s*(?:বাইক|গাড়ি|গাড়িতে)|১২\s*ভোল্ট|12\s*v|fit|universal|support|compatible|হবে\s*কি|হবে\s*না|যাবে\s*কি)/i.test(t)
+  return /(?:ফিট|ফিটিং|লাগবে|লাগানো\s*যাবে|লাগাতে\s*পারব|চলবে|সাপোর্ট|সেট\s*হবে|বসবে|সব\s*(?:বাইক|গাড়ি|গাড়িতে|ভ্যান|অটো)|১২\s*ভোল্ট|12\s*v|fit|universal|support|compatible|হবে\s*কি|হবে\s*না|যাবে\s*কি)/i.test(t)
     || Boolean(activeCategory === 'angelwings' && extractVehicleTypePreference(t));
 }
 
@@ -391,23 +513,30 @@ function formatProductShortPriceAndDelivery(p, delivery = {}, isFreeFn = null) {
 
 function buildUniversal12VFitmentReply(activeCategory, customerState = {}, opts = {}) {
   const products = Array.isArray(opts.products) ? opts.products : [];
+  const faqs = Array.isArray(opts.faqs) ? opts.faqs : [];
   const delivery = opts.delivery || {};
   const isFreeFn = opts.isFreeDelivery || (p => Boolean(p?.freeDelivery));
 
   if (activeCategory === 'angelwings') {
     const aw = products.find(p => getProductCategoryKey(p) === 'angelwings');
-    const pricePart = aw ? formatProductShortPriceAndDelivery(aw, delivery, isFreeFn) : 'এঞ্জেল উইংস';
+    const smart = aw ? buildSmartUniversalCustomizationReply(aw, '', {}, { faqs, delivery, isFreeDelivery: isFreeFn }) : '';
     const colorQ = customerState?.preferredColor
-      ? `\nআপনার পছন্দের ${customerState.preferredColor} কালারটি স্টকে আছে (${pricePart})।`
-      : `\n${pricePart}। এতে সাদা, লাল ও নীল—এই ৩টি কালার আছে। আপনার বাইকের সাথে মিলিয়ে কোন কালারটি নিতে চাচ্ছেন?`;
-    return `জ্বি ভাই, এঞ্জেল উইংস লাইটটি সম্পূর্ণ ইউনিভার্সাল (৯V–৪৫V DC, মাত্র ৩W)—বাইকের মডেল যাই হোক, সব মোটরসাইকেল, স্কুটার, ই-বাইক, সিএনজি ও অটোতে (১২V ডিসি সাপ্লাই) সহজেই ফিট হয় এবং ব্যাটারিতে কোনো চাপ পড়ে না।${colorQ}`;
+      ? `\nআপনার পছন্দের ${customerState.preferredColor} কালারটি স্টকে আছে।`
+      : `\nএতে সাদা, লাল ও নীল—এই ৩টি কালার আছে। আপনার কোন কালারটি পছন্দ?`;
+    return `${smart || 'জ্বি ভাই, এঞ্জেল উইংস লাইটটি সম্পূর্ণ ইউনিভার্সাল (৯V–৪৫V DC)—সব বাইক, স্কুটার, ই-বাইক, সিএনজি ও অটোতে সহজেই ফিট হয়।'}${colorQ}`;
   }
+
+  const activeFog = opts.activeProduct && getProductCategoryKey(opts.activeProduct) === 'foglight' ? opts.activeProduct : null;
+  if (activeFog) {
+    return buildSmartUniversalCustomizationReply(activeFog, '', {}, { faqs, delivery, isFreeDelivery: isFreeFn });
+  }
+
   const fogProds = products.filter(p => getProductCategoryKey(p) === 'foglight' && String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK');
-  const fogSummary = fogProds.map(p => `${shortProductName(p)} (${p.price} টাকা)`).join(' নাকি ');
+  const fogSummary = fogProds.map(p => formatProductShortPriceAndDelivery(p, delivery, isFreeFn)).join('\n• ');
   const vehQ = customerState?.vehicleCategory
     ? ''
-    : `\nআপনি এটি কিসের জন্য নিতে চাচ্ছেন—বাইক/ছোট গাড়ি নাকি কার/পিকআপ/বড় গাড়ি? জানালে ${fogSummary || 'কোন লেন্সটি'} সবচেয়ে ভালো হবে বলে দেব।`;
-  return `জ্বি ভাই, আমাদের ফগ লাইটগুলো ইউনিভার্সাল (১২V–৮০V DC)—বাইক, স্কুটার, সিএনজি, অটো রিকশা, ভ্যান, কার বা পিকআপ যেখানেই ১২V ডিসি সাপ্লাই আছে সব গাড়িতেই সহজে ফিট হয়।${vehQ}`;
+    : '\nআপনি এটি বাইক/ছোট গাড়ি নাকি কার/পিকআপের জন্য নিতে চাচ্ছেন জানালে সঠিক লেন্সের বিস্তারিত জানিয়ে দেব।';
+  return `জ্বি ভাই, ক্যাটালগ অনুযায়ী আমাদের ফগ লাইটগুলো সম্পূর্ণ ইউনিভার্সাল (১২V–৮০V DC)—বাইক, স্কুটার, ই-বাইক, ভ্যান, অটো, সিএনজি, কার বা পিকআপ যেখানেই ১২V/২৪V ডিসি ব্যাটারি লাইন আছে সব গাড়িতেই সহজে ফিট হয়। বক্সের সাথেই মাউন্টিং ব্র্যাকেট ও নাট-বোল্ট থাকে, তাই মূল তার না কেটে আলাদা সুইচ/হারনেস দিয়ে সহজেই ইনস্টল করা যায় (বক্সের সাথে আলাদা সুইচ থাকে না)।${fogSummary ? '\n• ' + fogSummary : ''}${vehQ}`;
 }
 
 // -----------------------------------------------------------------------------
@@ -415,7 +544,8 @@ function buildUniversal12VFitmentReply(activeCategory, customerState = {}, opts 
 // -----------------------------------------------------------------------------
 function isCatalogGroundedReply(replyText = '', products = [], faqs = [], catalogExtras = {}, options = {}) {
   const raw = String(replyText || '').normalize('NFKC').trim();
-  if (!raw || raw.length < 15 || raw.length > 850) return false;
+  const minLen = options.source === 'admin_reply' ? 8 : 15;
+  if (!raw || raw.length < minLen || raw.length > 900) return false;
   if (/\[HANDOVER_REQUIRED\]|বুঝতে সমস্যা হচ্ছে|প্রশ্নটা বুঝতে|শনাক্ত করতে পারিনি|প্রতিনিধির কাছে হস্তান্তর|অর্ডারের তথ্য পেয়েছি|প্রতিনিধি শীঘ্রই যোগাযোগ করবেন/i.test(raw)) {
     return false;
   }
@@ -633,7 +763,7 @@ function buildSmartBillReply(product, quantity, deliveryFee, opts = {}) {
 }
 
 // -----------------------------------------------------------------------------
-// Vehicle Fitment Database & Matching
+// Vehicle Fitment Database & Matching (Headlight H4 Specific)
 // -----------------------------------------------------------------------------
 const VEHICLE_FITMENT_DATA = String.raw`BAJAJ~Pulsar 150 (Single Disc / Twin-Dual Disc / Neon / SD / 2021 / 2023)~Pulsar 150;Bajaj Pulsar 150;Pulsar 150 SD;Pulsar 150 Neon;Pulsar 150 Single Disc;Pulsar 150 Twin Disc;Pulsar 150 Dual Disc;Pulsar 150 2021;Pulsar 150 2023;পালসার 150~2001-2026~149 CC~H4 / HS1~Direct Plug-and-Play (DC Conversion Required)~আপনার Pulsar 150-টি কি V1 (পুরোনো), Single Disc, Twin (Dual) Disc নাকি ২০২১/২০২৩ মডেল? সঠিক ভার্সনটা জানালে আরও নিশ্চিত হয়ে বলতে পারব~\b(?:v1|single|twin|dual|neon|sd|2021|2023)\b
 BAJAJ~Pulsar 125 / Pulsar NS125~Pulsar 125;Pulsar NS125;NS 125;পালসার 125~2019-2026~124.4 CC~H4 / HS1~Direct Plug-and-Play
@@ -747,12 +877,15 @@ function findIncompatibleHeadlightBike(text = '') {
   return hit ? hit.name : null;
 }
 
-function buildIncompatibleHeadlightReply(bikeName, products = []) {
-  const fogProds = (products || []).filter(p => getProductCategoryKey(p) === 'foglight' && String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK');
-  const fogText = fogProds.length
-    ? `তবে আপনার বাইকের আলো দ্বিগুণ বাড়াতে চাইলে আমাদের ইউনিভার্সাল ${fogProds.map(p => `${shortProductName(p)} (${p.price} টাকা)`).join(' বা ')} সহজেই ফিট হবে। আপনি কি ফগ লাইট সম্পর্কে জানতে চান?`
-    : 'তবে চাইলে আমাদের ইউনিভার্সাল ফগ লাইট সহজেই ফিট করতে পারেন। ফগ লাইট সম্পর্কে জানতে চান?';
-  return `না ভাই, ${bikeName} বাইকটিতে কোম্পানি থেকে স্টক অবস্থায় বিল্ট-ইন সিলড LED হেডলাইট ইউনিট থাকে এবং এতে আলাদা কোনো H4 বাল্ব সকেট নেই—তাই আমাদের H4 হেডলাইটটি সরাসরি লাগানো যাবে না।\n${fogText}`;
+function buildIncompatibleHeadlightReply(bikeName, options = {}) {
+  const base = `দুঃখিত ভাই, ${bikeName} বাইকটিতে কোম্পানি থেকে স্টক অবস্থায় বিল্ট-ইন সিলড LED হেডলাইট ইউনিট থাকে এবং এতে আলাদা কোনো H4 বাল্ব সকেট নেই—তাই আমাদের H4 LED মিনি প্রজেক্টর হেডলাইটটি সরাসরি লাগানো যাবে না।`;
+  if (options && options.allowSuggestions === true && Array.isArray(options.products)) {
+    const fogProds = options.products.filter(p => getProductCategoryKey(p) === 'foglight' && String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK');
+    if (fogProds.length) {
+      return `${base}\nতবে আপনার বাইকের আলো বাড়াতে চাইলে ইউনিভার্সাল ${fogProds.map(p => `${shortProductName(p)} (${p.price} টাকা)`).join(' বা ')} ফিট করতে পারেন।`;
+    }
+  }
+  return base;
 }
 
 function compactVehicleText(value = '') {
@@ -778,7 +911,7 @@ function vehicleVariantSpecified(row, text) {
   if (!row || !row.specificRe) return true;
   return row.specificRe.test(normalizeText(bnToEnDigits(String(text || ''))));
 }
-const VEHICLE_FITMENT_HANDOFF_REPLY = 'আমাদের H4 LED মিনি প্রজেক্টর হেডলাইটটি যেকোনো 12V–24V বাইক, প্রাইভেটকার বা পিকআপে লাগানো যাবে—যদি গাড়িতে H4 ৩-পিন সকেট থাকে এবং হেডলাইট হাউজিংয়ের ভেতরে ৩৭–৪৭ মিমি জায়গা থাকে (আর AC সিস্টেম হলে DC করে নিতে হবে)।';
+const VEHICLE_FITMENT_HANDOFF_REPLY = 'আমাদের H4 LED মিনি প্রজেক্টর হেডলাইটটি ইউনিভার্সাল নয়—এটি যেকোনো 12V–24V (10V–80V) বাইক, গাড়ি বা পিকআপে লাগানো যাবে যদি গাড়িতে H4 / HS1 ৩-পিন সকেট থাকে এবং হেডলাইট হাউজিংয়ের ভেতরে ৩৭–৪৭ মিমি জায়গা থাকে (AC লাইন হলে মেকানিক দিয়ে DC করে নিলে সহজেই কাস্টমাইজ করে সেট করা যায়)।';
 function describeVehicle(row, year) {
   const extra = year ? `${year} মডেল` : [row.years, row.cc].filter(Boolean).join(', ');
   return `${row.brand} ${row.model}${extra ? ` (${extra})` : ''}`;
@@ -846,7 +979,7 @@ function buildVehicleYearReply(row, year) {
 }
 
 // -----------------------------------------------------------------------------
-// AI Prompt Facts & Sales Rules (No Hardcoded Prices or Free-Delivery Claims)
+// AI Prompt Facts & Sales Rules (No Unsolicited Suggestions, Catalog-Driven)
 // -----------------------------------------------------------------------------
 const FACT_SKIP = new Set(['id','name','media','aliases','keywords','tags','description','shortDescription','features','stockStatus','price','inStock','sku','freeDelivery']);
 function productFacts(p) {
@@ -868,12 +1001,13 @@ function productFacts(p) {
   return lines.slice(0, 25).join('\n') || 'অতিরিক্ত স্পেসিফিকেশন ক্যাটালগে নেই';
 }
 const SALES_AND_QUALITY_RULES = `
-৯) কনসাল্টেটিভ বিক্রয়ের আচরণ: প্রথমে গ্রাহকের প্রশ্নের সঠিক উত্তর দিন এবং তিনি যে পণ্যটি নিতে চাচ্ছেন তারই গুণগত মান, সুবিধা ও ওয়ারেন্টি তুলে ধরে সেল জেনারেট করুন। দাম বলার সময় অবশ্যই LIVE ক্যাটালগে থাকা price, freeDelivery (true হলে ফ্রি, false হলে delivery চার্জ) ও সর্বমোট টাকা উল্লেখ করুন। কথায় কথায় ঠিকানা ও মোবাইল নম্বর চাইবেন না।
+৯) সঠিক ও মার্জিত তথ্য প্রদান: গ্রাহকের প্রশ্নের সঠিক, ভদ্র ও পরিষ্কার উত্তর দিন। দাম বলার সময় অবশ্যই LIVE ক্যাটালগে থাকা price, freeDelivery (true হলে ফ্রি, false হলে delivery চার্জ) ও সর্বমোট টাকা উল্লেখ করুন। কথায় কথায় ঠিকানা ও মোবাইল নম্বর চাইবেন না।
 ১০) আপত্তি মোকাবিলা (দাম কমানো): দাম বেশি বা কমানো যাবে কি না বললে ভদ্রভাবে জানান দাম পূর্ব নির্ধারিত (Fixed); আমরা সরাসরি ইমপোর্টার, লোকাল থেকে সোর্স করি না—অন্যরা প্রায় দ্বিগুণ দামে বিক্রি করে; আর সাথে ওয়ারেন্টি ও টেস্ট করে নেওয়ার সুবিধা রয়েছে।
-১১) মেজাজ ও টোন: গ্রাহক যেভাবে কথা বলবেন (বাংলা, Banglish, English; ভাই/স্যার; সংক্ষিপ্ত বা বিস্তারিত), সেই টোনেই উত্তর দিন। গ্রাহক বিরক্ত বা রাগী হলে শান্ত ও আন্তরিকভাবে উত্তর দিন।
-১২) কঠোর ক্যাটালগ ও ছবি সীমা: ক্যাটালগ বা FAQ-এ না থাকা কোনো তথ্য বা বাইরের কোনো পণ্যের উত্তর দেবেন না বা অনুমান করবেন না। ছবিতে ক্যাটালগের বাইরের পণ্য থাকলে বা স্পষ্ট না হলে productId: null দিন ও পরিষ্কার ছবি/নাম চান।
-১৩) কঠোর একক-পণ্য ফোকাস: গ্রাহক যে পণ্য নিয়ে কথা বলছেন শুধু সেই পণ্য থেকেই সেল জেনারেট করুন। হেডলাইটের কাস্টমারকে কখনো ফগ লাইট বা অন্য পণ্য সাজেস্ট করবেন না (একমাত্র তার বাইকে সিলড LED থাকায় H4 না বসলে তখনই বিনয়ের সাথে জানাবেন)। এঞ্জেল উইংস বা ফগ লাইটের ক্ষেত্রে বাইকের মডেল জানতে চাইবেন না।
-১৪) সাধারণ টেক্সট: Messenger-এ Markdown দেখায় না; ** বা # ব্যবহার করবেন না।`;
+১১) মেজাজ ও টোন: গ্রাহক যেভাবে কথা বলবেন (বাংলা, Banglish, English; ভাই/স্যার; সংক্ষিপ্ত বা বিস্তারিত), সেই টোনেই ও অ্যাডমিনের শেখা স্টাইলে উত্তর দিন। গ্রাহক বিরক্ত বা রাগী হলে শান্ত ও আন্তরিকভাবে উত্তর দিন।
+১২) কঠোর ক্যাটালগ ও ছবি সীমা (বাইরের পণ্যের উত্তর): ক্যাটালগ বা FAQ-এ না থাকা কোনো তথ্য অনুমান করবেন না। গ্রাহক এমন কোনো পণ্যের ছবি বা নাম দিলে যা আমাদের ক্যাটালগে নেই, ভদ্রভাবে জানান যে ওই পণ্যটি আমাদের শপে বা ক্যাটালগে নেই। কেবল ছবি অস্পষ্ট হলে পরিষ্কার ছবি/নাম চান।
+১৩) সাজেশন বন্ধ — কঠোর একক-পণ্য ফোকাস: গ্রাহক যে পণ্য নিয়ে কথা বলছেন শুধু সেই পণ্য নিয়েই কথা বলুন। নিজের থেকে অন্য কোনো পণ্য (যেমন হেডলাইটের কাস্টমারকে ফগ লাইট বা এঞ্জেল উইংস) কখনোই সাজেস্ট করবেন না—সিলড LED থাকায় H4 না বসলেও নিজের থেকে ফগ লাইট সাজেস্ট করবেন না।
+১৪) ইউনিভার্সাল vs নন-ইউনিভার্সাল যাচাই: ক্যাটালগ ও FAQ দেখে বুঝে নিন কোন পণ্যটি ইউনিভার্সাল (বাইক, গাড়ি, ভ্যান, অটোতে ১২V-এ ফিট ও কাস্টমাইজযোগ্য) এবং কোনটি নয় (যেমন H4 হেডলাইটের জন্য H4 সকেট ও জায়গা প্রয়োজন), এবং গ্রাহককে স্মার্ট ও সহজভাবে ফিটিং বুঝিয়ে বলুন।
+১৫) সাধারণ টেক্সট: Messenger-এ Markdown দেখায় না; ** বা # ব্যবহার করবেন না।`;
 
 // -----------------------------------------------------------------------------
 // Voice Transcription
@@ -1012,6 +1146,7 @@ module.exports = {
   scoreRecord, extractUrls, isFacebookLink, splitForMessenger, stripMessengerMarkdown, normalizeMessengerLinks,
   extractStructuredObject, salvageStructuredFields,
   PRODUCT_CATEGORY_RULES, detectCategoryKeys, getCategoryLabel, getExplicitProductCategoryIntent, isStrongCategorySwitch, getProductCategoryKey,
+  isProductUniversalFitment, buildSmartUniversalCustomizationReply, detectOutOfCatalogProductRequest, buildOutOfCatalogTextReply,
   detectCustomerTone, isShopLocationQuestion, buildShopLocationReply, buildHeadlightBenefitsSnippet, isCatalogGroundedReply,
   isPriceBargainObjection, buildPriceBargainReply, extractVehicleTypePreference, extractAngelWingsColor,
   isUniversal12VFitmentQuestion, buildUniversal12VFitmentReply,
