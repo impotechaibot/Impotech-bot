@@ -450,13 +450,13 @@ module.exports = function initRoutesAndCatalog(app, ctx) {
   });
   app.get('/api/customers/:senderId/status', (req, res) => {
     const db = ctx.getDb(), id = String(req.params.senderId), on = ctx.getTakeoverState(id);
-    res.json({ success: true, senderId: id, isPaused: on, takeover: on, reason: db.takeovers[id]?.reason || null, updatedAt: db.takeovers[id]?.timestamp || null });
+    res.json({ success: true, senderId: id, isPaused: on, takeover: on, reason: db.takeovers[id]?.reason || null, updatedAt: db.takeovers[id]?.timestamp || null, expiresAt: db.takeovers[id]?.expiresAt || null });
   });
   app.post('/api/customers/:senderId/takeover/enable', async (req, res) => { await ctx.setTakeoverState(req.params.senderId, true, req.body?.reason || 'Enabled from admin chat'); res.json({ success: true, senderId: req.params.senderId, takeover: true, isPaused: true }); });
   app.post('/api/customers/:senderId/takeover/disable', async (req, res) => { await ctx.setTakeoverState(req.params.senderId, false, req.body?.reason || 'Disabled from admin chat'); res.json({ success: true, senderId: req.params.senderId, takeover: false, isPaused: false }); });
   app.get('/api/customers', (req, res) => {
     const db = ctx.getDb();
-    const list = Object.values(db.customers).map(c => ({ senderId: c.id, displayName: c.name || `Customer ${String(c.id).slice(-4)}`, phone: c.phone || null, address: c.address || null, lastMessageText: c.lastMessageText || null, lastMessageAt: c.lastActive || null, messageCount: c.messageCount || 0, lastOrderId: c.lastOrderId || null, lastOrderAt: c.lastOrderAt || null, takeover: ctx.getTakeoverState(c.id), isPaused: ctx.getTakeoverState(c.id), takeoverReason: db.takeovers[c.id]?.reason || null, takeoverUpdatedAt: db.takeovers[c.id]?.timestamp || null, memoryUpdatedAt: c.lastMemoryUpdatedAt || null, activeProductName: ctx.findActiveProduct(c.id)?.name || null, activeCategory: ctx.getActiveCategory(c.id), toneProfile: c.toneProfile?.label || null }));
+    const list = Object.values(db.customers).map(c => ({ senderId: c.id, displayName: c.name || `Customer ${String(c.id).slice(-4)}`, phone: c.phone || null, address: c.address || null, lastMessageText: c.lastMessageText || null, lastMessageAt: c.lastActive || null, messageCount: c.messageCount || 0, lastOrderId: c.lastOrderId || null, lastOrderAt: c.lastOrderAt || null, takeover: ctx.getTakeoverState(c.id), isPaused: ctx.getTakeoverState(c.id), takeoverReason: db.takeovers[c.id]?.reason || null, takeoverUpdatedAt: db.takeovers[c.id]?.timestamp || null, takeoverExpiresAt: db.takeovers[c.id]?.expiresAt || null, memoryUpdatedAt: c.lastMemoryUpdatedAt || null, activeProductName: ctx.findActiveProduct(c.id)?.name || null, activeCategory: ctx.getActiveCategory(c.id), toneProfile: c.toneProfile?.label || null }));
     res.json({ success: true, total: list.length, data: list });
   });
   app.get('/api/customers/:senderId/memory', (req, res) => res.json({ success: true, senderId: String(req.params.senderId), memory: ctx.getDb().customerMemory[String(req.params.senderId)] || null }));
@@ -493,7 +493,7 @@ module.exports = function initRoutesAndCatalog(app, ctx) {
   app.put('/api/orders/:orderId', (req, res) => { const db = ctx.getDb(), i = db.orders.findIndex(x => String(x.id) === String(req.params.orderId)); if (i < 0) return res.status(404).json({ success: false, message: 'Order not found' }); const old = db.orders[i]; db.orders[i] = { ...old, ...req.body, id: old.id, updatedAt: new Date().toISOString() }; ctx.saveStorage(); if (ctx.customerHasOrder(old.senderId || old.customerId)) ctx.cancelFollowup(old.senderId || old.customerId); res.json({ success: true, order: db.orders[i] }); });
   app.delete('/api/orders/:orderId', (req, res) => { const db = ctx.getDb(), i = db.orders.findIndex(x => String(x.id) === String(req.params.orderId)); if (i < 0) return res.status(404).json({ success: false, message: 'Order not found' }); const o = db.orders.splice(i, 1)[0]; ctx.saveStorage(); res.json({ success: true, deleted: o.id }); });
 
-  // Direct Admin Send -> Automatically enables Human Takeover & teaches Self-Learning if catalog-grounded
+  // Direct Admin Send -> Enables 30-day Human Takeover & teaches Self-Learning
   app.post('/api/customers/:senderId/send', async (req, res) => {
     const text = String(req.body?.text || '').trim();
     if (!text) return res.status(400).json({ success: false, message: 'Text required' });
@@ -522,27 +522,52 @@ module.exports = function initRoutesAndCatalog(app, ctx) {
       replyDelayMs: config.REPLY_DELAY_MS, globalBotPaused: !!db.isGlobalPaused, helpline: config.HELPLINE, whatsapp: config.WHATSAPP_NUMBER,
       aiModel: config.TEXT_MODEL, voiceModel: config.VOICE_MODEL, vehicleFitmentEntries: config.VEHICLE_FITMENT_DATA.length,
       salesQuestions: config.SALES_QUESTIONS_ENABLED,
+      suggestionsEnabled: typeof ctx.isSuggestionsEnabled === 'function' ? ctx.isSuggestionsEnabled() : !!config.SUGGESTIONS_ENABLED,
       selfLearning: typeof ctx.isSelfLearningEnabled === 'function' ? ctx.isSelfLearningEnabled() : true,
+      humanReplyPauseDays: Math.round((config.HUMAN_REPLY_PAUSE_MS || 0) / 86400000),
+      quickFollowupMinutes: Math.round((config.QUICK_FOLLOWUP_DELAY_MS || 0) / 60000),
+      secondFollowupMinutes: Math.round((config.SECOND_FOLLOWUP_DELAY_MS || 0) / 60000),
       learnedExamples: (db.learnedExamples || []).length,
       chatControl: { adminPsidsConfigured: config.ADMIN_PSIDS.size, adminsRegisteredByLogin: (db.settings?.adminPsids || []).length, passcodeLoginEnabled: Boolean(config.ADMIN_CHAT_PASSCODE), oneOffPauseMinutes: Math.round(config.ONE_OFF_PAUSE_MS / 60000), requiredPageWebhookFields: ['messages', 'message_echoes', 'messaging_referrals', 'feed'], ...config.chatControlStats },
       historyLimit: config.HISTORY_LIMIT, memoryRetentionDays: config.MEMORY_RETENTION_DAYS,
       customers: Object.keys(db.customers).length, messages: db.messages.length, orders: db.orders.length,
       customerMemories: Object.keys(db.customerMemory).length, pendingFollowups: Object.values(db.scheduledFollowups).filter(x => x && x.status === 'PENDING').length,
+      pendingQuickFollowups: Object.values(db.quickFollowups || {}).filter(x => x && x.status === 'PENDING').length,
       timestamp: new Date().toISOString()
     });
   });
   app.get('/api/catalog/media-status', (req, res) => res.json({ success: true, products: ctx.getProducts().map(p => ({ id: p.id, name: p.name, images: ctx.getProductMediaUrls(p, 'images').length, videos: ctx.getProductMediaUrls(p, 'videos').length })) }));
-  app.get('/api/settings', (req, res) => res.json({ success: true, settings: { draftMode: ctx.isDraftMode(), rolloutPercent: ctx.getRolloutPercent(), twoStageAi: config.TWO_STAGE_AI, sttProvider: config.STT_PROVIDER, selfLearning: typeof ctx.isSelfLearningEnabled === 'function' ? ctx.isSelfLearningEnabled() : true } }));
+  app.get('/api/settings', (req, res) => res.json({
+    success: true,
+    settings: {
+      draftMode: ctx.isDraftMode(),
+      rolloutPercent: ctx.getRolloutPercent(),
+      twoStageAi: config.TWO_STAGE_AI,
+      sttProvider: config.STT_PROVIDER,
+      selfLearning: typeof ctx.isSelfLearningEnabled === 'function' ? ctx.isSelfLearningEnabled() : true,
+      suggestionsEnabled: typeof ctx.isSuggestionsEnabled === 'function' ? ctx.isSuggestionsEnabled() : !!config.SUGGESTIONS_ENABLED
+    }
+  }));
   app.put('/api/settings', (req, res) => {
     const db = ctx.getDb(); db.settings = db.settings && typeof db.settings === 'object' ? db.settings : {};
     if (typeof req.body?.draftMode === 'boolean') db.settings.draftMode = req.body.draftMode;
     if (typeof req.body?.selfLearning === 'boolean') db.settings.selfLearning = req.body.selfLearning;
+    if (typeof req.body?.suggestionsEnabled === 'boolean') db.settings.suggestionsEnabled = req.body.suggestionsEnabled;
     if (req.body?.rolloutPercent !== undefined) {
       const n = Number(req.body.rolloutPercent);
       if (!Number.isFinite(n) || n < 0 || n > 100) return res.status(400).json({ success: false, message: 'rolloutPercent must be 0-100' });
       db.settings.rolloutPercent = n;
     }
-    ctx.saveStorage(); res.json({ success: true, settings: { draftMode: ctx.isDraftMode(), rolloutPercent: ctx.getRolloutPercent(), selfLearning: typeof ctx.isSelfLearningEnabled === 'function' ? ctx.isSelfLearningEnabled() : true } });
+    ctx.saveStorage();
+    res.json({
+      success: true,
+      settings: {
+        draftMode: ctx.isDraftMode(),
+        rolloutPercent: ctx.getRolloutPercent(),
+        selfLearning: typeof ctx.isSelfLearningEnabled === 'function' ? ctx.isSelfLearningEnabled() : true,
+        suggestionsEnabled: typeof ctx.isSuggestionsEnabled === 'function' ? ctx.isSuggestionsEnabled() : !!config.SUGGESTIONS_ENABLED
+      }
+    });
   });
   app.get('/api/drafts', (req, res) => { const s = req.query.status ? String(req.query.status) : 'PENDING'; const list = (ctx.getDb().pendingDrafts || []).filter(d => d.status === s); res.json({ success: true, total: list.length, data: list }); });
   app.post('/api/drafts/:id/approve', async (req, res) => {
