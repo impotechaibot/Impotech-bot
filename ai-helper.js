@@ -19,7 +19,7 @@ function getCustomBotInstructions() {
     if (!fs.existsSync(INSTRUCTIONS_PATH)) return '';
     const stat = fs.statSync(INSTRUCTIONS_PATH);
     if (stat.mtimeMs !== cachedInstructions.mtimeMs) {
-      cachedInstructions.text = fs.readFileSync(INSTRUCTIONS_PATH, 'utf8').trim().slice(0, 3500);
+      cachedInstructions.text = fs.readFileSync(INSTRUCTIONS_PATH, 'utf8').trim().slice(0, 4200);
       cachedInstructions.mtimeMs = stat.mtimeMs;
     }
     return cachedInstructions.text;
@@ -64,6 +64,19 @@ function resolveFreeDeliveryFlag(p, opts = {}) {
   const freeIds = opts.delivery?.freeDeliveryProductIds;
   if (Array.isArray(freeIds) && freeIds.map(String).includes(String(p.id))) return true;
   return false;
+}
+
+function resolveUniversalFlag(p, opts = {}) {
+  if (!p) return false;
+  if (typeof opts.isUniversal === 'function') return Boolean(opts.isUniversal(p)?.universal);
+  if (typeof p.universal === 'boolean') return p.universal;
+  const full = [
+    p.name, p.shortDescription, p.description,
+    ...(Array.isArray(p.specifications) ? p.specifications : []),
+    ...(Array.isArray(p.keywords) ? p.keywords : [])
+  ].filter(Boolean).join(' ').toLowerCase();
+  if (/সকেট\s*টাইপ\s*:\s*h4|h4\s*dedicated\s*plug/i.test(full)) return false;
+  return /universal|ইউনিভার্সাল|12v\s*[-–]\s*80v|9v\s*(?:[-–]|থেকে)\s*45v/i.test(full);
 }
 
 // -----------------------------------------------------------------------------
@@ -291,13 +304,15 @@ function isPureGreeting(text = '', checks = {}) {
   return /^(?:get\s*started|start|hi+|hii+|hey+|hy+|hello+|helo+|hlw+|halo+|salam|slm|as\s*salamu\s*alaikum|assalamualaikum|assalamualikum|assalamu\s*alaikum|as\s*salamualikum|salamualikum|সালাম|আসসালামু\s*আলাইকুম|আসসালামুআলাইকুম|হ্যালো|হেলো|হাই|কেমন\s*আছেন|kemon\s*(?:achen|asen)|bhai|vai|vaiya|bro|sir)(?:\s+(?:bhai|vai|vaiya|bro|sir|apu|ভাই|ভাইয়া|স্যার|কেমন\s*আছেন|kemon\s*(?:achen|asen)))*$/i.test(t);
 }
 
-function buildGreetingReply(text = '', products = []) {
+function buildGreetingReply(text = '', products = [], opts = {}) {
   const hasSalam = /salam|সালাম|আসসালামু/i.test(defaultNormalize(text));
-  const opener = hasSalam ? 'ওয়ালাইকুমুস সালাম! 😊' : 'হ্যালো! ImpoTech BD-তে স্বাগতম 😊';
-  const available = (products || []).filter(p => String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK');
-  const sample = available.slice(0, 4).map(p => `• ${shortName(p)}${p.price ? ` — ${p.price} টাকা` : ''}`).join('\n');
-  if (!sample) return `${opener} আপনার বাইক বা গাড়ির জন্য কোন লাইটটি খুঁজছেন বলুন অথবা ছবি পাঠান!`;
-  return `${opener} আমাদের কাছে উন্নত মানের বাইক ও গাড়ির লাইট রয়েছে:\n${sample}\nসবগুলো ক্যাশ অন ডেলিভারিতে (কোনো অগ্রিম ছাড়া) নিতে পারবেন। কোন লাইটটি সম্পর্কে জানতে চান বলুন! 🏍️💡`;
+  const opener = hasSalam ? 'ওয়ালাইকুমুস সালাম! 😊 ImpoTech BD-তে স্বাগতম।' : 'হ্যালো! ImpoTech BD-তে স্বাগতম 😊';
+  if (opts.allowSuggestions === true) {
+    const available = (products || []).filter(p => String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK');
+    const sample = available.slice(0, 4).map(p => `• ${shortName(p)}${p.price ? ` — ${p.price} টাকা` : ''}`).join('\n');
+    if (sample) return `${opener} আমাদের কাছে বাইক ও গাড়ির লাইট রয়েছে:\n${sample}\nকোন লাইটটি সম্পর্কে জানতে চান বলুন! 🏍️💡`;
+  }
+  return `${opener} আপনার বাইক বা গাড়ির জন্য কোন লাইটটি খুঁজছেন নাম লিখুন অথবা ছবি পাঠান—আমি সঠিক তথ্য ও দাম জানিয়ে দিচ্ছি।`;
 }
 
 function isPureThanksOrAck(text = '') {
@@ -347,19 +362,20 @@ function buildProductStockReply(p, products = [], opts = {}) {
   const out = String(p.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK';
   const hasPrice = p.price !== undefined && p.price !== null && String(p.price).trim() !== '';
   if (out) {
-    const alt = (products || []).filter(x => String(x.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK').slice(0, 2);
-    const altLine = alt.length ? `\nচাইলে আমাদের স্টকে থাকা ${alt.map(x => `${shortName(x)} (${x.price} টাকা)`).join(' বা ')} নিতে পারেন!` : '';
-    return `দুঃখিত, ${p.name} বর্তমানে স্টকে নেই (Stock Out)। 😔${altLine}`;
+    if (opts.allowSuggestions === true) {
+      const alt = (products || []).filter(x => String(x.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK').slice(0, 2);
+      const altLine = alt.length ? `\nচাইলে স্টকে থাকা ${alt.map(x => `${shortName(x)} (${x.price} টাকা)`).join(' বা ')} নিতে পারেন!` : '';
+      return `দুঃখিত, ${p.name} বর্তমানে স্টকে নেই (Stock Out)। 😔${altLine}`;
+    }
+    return `দুঃখিত ভাই, ${shortName(p)} বর্তমানে স্টকে নেই (Stock Out)। 😔`;
   }
   const cat = inferCategoryFromProduct(p);
   const deliveryLine = hasPrice ? formatDeliverySummaryForProduct(p, opts) : '';
   const follow = cat === 'headlight'
-    ? 'আপনি এটি কোন বাইক বা গাড়ির জন্য নিচ্ছেন মডেল নাম্বার বললে ফিটমেন্ট চেক করে দিতে পারি 😊'
-    : cat === 'foglight'
-      ? 'আপনি কিসের জন্য নেবেন (বাইক/ছোট গাড়ি নাকি বড় গাড়ি) জানালে বিস্তারিত পরামর্শ দিতে পারি 😊'
-      : cat === 'angelwings'
-        ? 'এতে সাদা, লাল ও নীল কালার আছে—আপনার কোন কালারটি পছন্দ?'
-        : 'এই পণ্য সম্পর্কে আর কোনো কিছু জানার থাকলে জিজ্ঞেস করতে পারেন 😊';
+    ? 'আপনি এটি কোন বাইক বা গাড়ির জন্য নিচ্ছেন মডেল নাম্বার বললে H4 ফিটমেন্ট চেক করে দিতে পারি 😊'
+    : cat === 'angelwings'
+      ? 'এতে সাদা, লাল ও নীল কালার আছে—আপনার কোন কালারটি পছন্দ?'
+      : 'এই পণ্য সম্পর্কে আর কোনো কিছু জানার থাকলে জিজ্ঞেস করতে পারেন 😊';
   return [`জ্বি! ${shortName(p)} বর্তমানে স্টকে আছে ✅${hasPrice ? ` (দাম ${p.price} টাকা)` : ''}।`, deliveryLine, follow].filter(Boolean).join('\n');
 }
 
@@ -395,7 +411,7 @@ function isShortVisualReference(text = '') {
 }
 
 // -----------------------------------------------------------------------------
-// 4. Strict Catalog Scoping, Consultative Sales Nudge, Follow-up & Fallback
+// 4. Strict Catalog Scoping, Suggestions Toggle, 2-Step Follow-up & Fallback
 // -----------------------------------------------------------------------------
 function buildCatalogChoicesForAI(products = [], lockedProduct = null, lockedCategory = null, opts = {}) {
   let scoped = products;
@@ -409,6 +425,7 @@ function buildCatalogChoicesForAI(products = [], lockedProduct = null, lockedCat
   const outsideGazipur = Number(opts.delivery?.outsideGazipur ?? 100);
   return scoped.map(p => {
     const free = resolveFreeDeliveryFlag(p, opts);
+    const universal = resolveUniversalFlag(p, opts);
     const price = p.price ?? null;
     const numPrice = Number(price);
     return {
@@ -417,6 +434,7 @@ function buildCatalogChoicesForAI(products = [], lockedProduct = null, lockedCat
       category: String(p.category || ''),
       price,
       freeDelivery: free,
+      universal,
       totalInsideGazipur: Number.isFinite(numPrice) ? (free ? numPrice : numPrice + insideGazipur) : null,
       totalOutsideGazipur: Number.isFinite(numPrice) ? (free ? numPrice : numPrice + outsideGazipur) : null,
       stockStatus: p.stockStatus || (p.inStock === true ? 'IN_STOCK' : 'UNKNOWN'),
@@ -428,11 +446,11 @@ function buildCatalogChoicesForAI(products = [], lockedProduct = null, lockedCat
   });
 }
 
-function buildOfflineCatalogFallback({ text, products, activeProduct, relevantProducts, bestFaq, delivery, isFreeDelivery }) {
-  if (isPureGreeting(text, {})) return buildGreetingReply(text, products);
+function buildOfflineCatalogFallback({ text, products, activeProduct, relevantProducts, bestFaq, delivery, isFreeDelivery, allowSuggestions = false }) {
+  if (isPureGreeting(text, {})) return buildGreetingReply(text, products, { allowSuggestions });
   if (isStockQuestion(text)) {
     return activeProduct
-      ? buildProductStockReply(activeProduct, products, { delivery, isFreeDelivery })
+      ? buildProductStockReply(activeProduct, products, { delivery, isFreeDelivery, allowSuggestions })
       : buildCatalogStockOverviewReply(products);
   }
   const target = activeProduct || (relevantProducts && relevantProducts.length === 1 ? relevantProducts[0] : null);
@@ -445,7 +463,6 @@ function buildOfflineCatalogFallback({ text, products, activeProduct, relevantPr
     const cat = inferCategoryFromProduct(target);
     const nudge = out ? '' : (
       cat === 'headlight' ? 'আপনার বাইক বা গাড়ির মডেল নাম্বার জানালে এটি ফিট হবে কি না বলে দিতে পারি।'
-      : cat === 'foglight' ? 'আপনি বাইক/ছোট গাড়ি নাকি বড় গাড়ির জন্য খুঁজছেন জানালে সঠিক লেন্স সাজেস্ট করতে পারি।'
       : cat === 'angelwings' ? 'এতে সাদা, লাল ও নীল কালার আছে—কোন কালারটি নিতে চাচ্ছেন জানাবেন।'
       : 'এটি সম্পর্কে আরও কিছু জানার থাকলে জিজ্ঞেস করতে পারেন।'
     );
@@ -461,10 +478,12 @@ function appendSalesNudge(reply, {
   activeCategory = null,
   hasOrderDraft = false,
   customerState = null,
-  forceSoftOrderPrompt = false
+  forceSoftOrderPrompt = false,
+  allowSuggestions = false
 } = {}) {
   const base = String(reply || '').trim();
   if (!base || hasOrderDraft) return base;
+  if (allowSuggestions !== true && !forceSoftOrderPrompt) return base;
   if (/[?？]/.test(base.split('\n').slice(-2).join('\n'))) return base;
   if (/(?:ঠিকানা|মোবাইল|অর্ডার\s*কর|অর্ডার\s*দিতে|মডেল\s*(?:নাম্বার|জানান|বলুন)|কোন\s*কালার|কিসের\s*জন্য|পরিষ্কার\s*ছবি|পণ্যের\s*নাম)/i.test(base)) return base;
 
@@ -483,53 +502,65 @@ function appendSalesNudge(reply, {
       nudge = 'আপনার আর কোনো কিছু জানার আছে, নাকি এটি অর্ডার করতে চাচ্ছেন?';
     }
   } else if (category === 'foglight') {
-    if (!customerState?.vehicleCategory) {
-      nudge = 'আপনি কিসের জন্য নিতে চাচ্ছেন—বাইক/ছোট গাড়ি নাকি কার/পিকআপ/বড় গাড়ি? জানালে কোন লেন্সটি আপনার জন্য সবচেয়ে ভালো ও নিরাপদ হবে সাজেস্ট করে দেব 😊';
-    } else if (forceSoftOrderPrompt || msgCount >= 2) {
-      nudge = 'আপনার আর কিছু জানার আছে, নাকি পছন্দেরটি অর্ডার করতে চাচ্ছেন?';
+    if (forceSoftOrderPrompt || msgCount >= 2) {
+      nudge = 'আপনার আর কিছু জানার আছে, নাকি এটি অর্ডার করতে চাচ্ছেন?';
     }
   } else if (category === 'angelwings') {
     if (!customerState?.preferredColor) {
-      nudge = 'এতে সাদা, লাল ও নীল—এই ৩টি কালার আছে। আপনার বাইকের সাথে মানানসই কোন কালারটি নিতে চাচ্ছেন? 😊';
+      nudge = 'এতে সাদা, লাল ও নীল—এই ৩টি কালার আছে। আপনার কোন কালারটি পছন্দ? 😊';
     } else if (forceSoftOrderPrompt || msgCount >= 2) {
       nudge = 'আপনার আর কোনো প্রশ্ন আছে, নাকি এটি অর্ডার করতে চাচ্ছেন?';
     }
-  } else if (!activeProduct) {
-    nudge = 'আপনার বাইক বা গাড়ির জন্য কোন লাইটটি খুঁজছেন—হেডলাইট, ফগ লাইট নাকি এঞ্জেল উইংস? জানালে সঠিক তথ্য ও দাম জানিয়ে দিচ্ছি 🏍️💡';
   }
 
   return nudge ? `${base}\n\n${nudge}` : base;
 }
 
-function buildQuickFollowupMessage({ activeProduct = null, activeCategory = null, orderDraft = null, customerState = null, products = [] } = {}) {
+function buildQuickFollowupMessage({
+  step = 1,
+  activeProduct = null,
+  activeCategory = null,
+  orderDraft = null,
+  customerState = null
+} = {}) {
+  const cat = inferCategoryFromProduct(activeProduct) || activeCategory;
+  const prodName = activeProduct ? shortName(activeProduct) : null;
+
+  if (step === 2) {
+    if (orderDraft) {
+      return 'ভাই, আপনার অর্ডারটি নিশ্চিত করতে কি কোনো সাহায্য লাগবে, নাকি ঠিকানা ও মোবাইল নম্বর পাঠাতে কোনো সমস্যা হচ্ছে? জানালে সাহায্য করছি 😊';
+    }
+    if (cat === 'headlight') {
+      return `ভাই, ${prodName || 'H4 মিনি প্রজেক্টর হেডলাইট'} ডেলিভারির সময় ডেলিভারিম্যানের সামনেই ১২V লাইনে জ্বালিয়ে চেক করে টাকা দিতে পারবেন—এই বিষয়ে বা ফিটিং নিয়ে কি আর কোনো প্রশ্ন আছে?`;
+    }
+    if (cat === 'foglight') {
+      return `ভাই, ${prodName || 'ফগ লাইট'}টির ওয়ারেন্টি, ওয়াটারপ্রুফ সুবিধা বা ক্যাশ অন ডেলিভারিতে চেক করে নেওয়ার বিষয়ে কি আপনার আর কোনো কিছু জানার আছে?`;
+    }
+    if (cat === 'angelwings') {
+      return `ভাই, ${prodName || 'এঞ্জেল উইংস'}${customerState?.preferredColor ? ` (${customerState.preferredColor})` : ''} বাইকে লাগানোর নিয়ম বা ক্যাশ অন ডেলিভারি নিয়ে কি আর কোনো প্রশ্ন আছে?`;
+    }
+    return 'ভাই, আপনি যে পণ্যটি সম্পর্কে জানতে চেয়েছিলেন সেটির দাম, ফিটিং বা ক্যাশ অন ডেলিভারি নিয়ে কি আর কোনো প্রশ্ন আছে?';
+  }
+
   if (orderDraft) {
     return 'ভাই, আপনার অর্ডারটি কনফার্ম করতে চাইলে যখন সুবিধা হয় বাকি তথ্যটুকু (ঠিকানা/মোবাইল নম্বর) পাঠালেই হবে 😊 কোনো অগ্রিম টাকা লাগবে না।';
   }
-  const cat = inferCategoryFromProduct(activeProduct) || activeCategory;
   if (cat === 'headlight') {
     if (!customerState?.vehicleModelName) {
-      return `ভাই, আপনার বাইক বা গাড়ির মডেল নাম্বারটা জানালে ${shortName(activeProduct || { name: 'হেডলাইট' })}টি সরাসরি ফিট হবে কি না এখনই চেক করে দিতে পারতাম 😊`;
+      return `ভাই, আপনার বাইক বা গাড়ির মডেল নাম্বারটা জানালে ${prodName || 'H4 হেডলাইট'}টি সরাসরি ফিট হবে কি না এখনই চেক করে দিতে পারতাম 😊`;
     }
-    return `ভাই, ${shortName(activeProduct || { name: 'প্রজেক্টর হেডলাইট' })} সম্পর্কে আর কিছু জানার থাকলে নির্দ্বিধায় জিজ্ঞেস করতে পারেন 😊`;
+    return `ভাই, ${prodName || 'H4 প্রজেক্টর হেডলাইট'} সম্পর্কে আর কিছু জানার থাকলে নির্দ্বিধায় জিজ্ঞেস করতে পারেন 😊`;
   }
   if (cat === 'foglight') {
-    if (!customerState?.vehicleCategory) {
-      const fogNames = (products || [])
-        .filter(p => inferCategoryFromProduct(p) === 'foglight' && String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK')
-        .map(shortName)
-        .slice(0, 2);
-      const optionTxt = fogNames.length >= 2 ? fogNames.join(' নাকি ') : 'কোন ফগ লাইটটি';
-      return `ভাই, আপনি কোন বাইক বা গাড়ির জন্য ফগ লাইট খুঁজছেন জানালে ${optionTxt} সবচেয়ে ভালো হবে সাজেস্ট করে দিতাম 😊`;
-    }
-    return 'ভাই, ফগ লাইটের আলো, ওয়ারেন্টি বা ডেলিভারি নিয়ে আর কোনো প্রশ্ন থাকলে জানাতে পারেন 😊';
+    return `ভাই, ${prodName || 'ফগ লাইট'}টির ফিটিং, আলো বা ডেলিভারি সম্পর্কে আর কোনো প্রশ্ন থাকলে জানাতে পারেন 😊`;
   }
   if (cat === 'angelwings') {
     if (!customerState?.preferredColor) {
-      return 'ভাই, এঞ্জেল উইংসের সাদা, লাল ও নীল—এই ৩টি কালারের মধ্যে কোনটি আপনার বাইকের সাথে মানাবে বা পছন্দ জানাবেন? 😊';
+      return 'ভাই, এঞ্জেল উইংসের সাদা, লাল ও নীল—এই ৩টি কালারের মধ্যে কোনটি আপনার পছন্দ জানাবেন? 😊';
     }
     return `ভাই, এঞ্জেল উইংস (${customerState.preferredColor}) সম্পর্কে আর কোনো প্রশ্ন থাকলে জানাতে পারেন 😊`;
   }
-  return 'ভাই, বাইক বা গাড়ির লাইট ও ডেলিভারি সম্পর্কে আর কোনো প্রশ্ন থাকলে জানাতে পারেন—আমি সাহায্য করতে আছি 😊';
+  return 'ভাই, আপনার পছন্দের লাইট ও ডেলিভারি সম্পর্কে আর কোনো প্রশ্ন থাকলে জানাতে পারেন—আমি সাহায্য করতে আছি 😊';
 }
 
 // -----------------------------------------------------------------------------
