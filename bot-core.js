@@ -25,7 +25,14 @@ module.exports = function initBotCore(ctx) {
     'bulb','led','projector','angel wings','angle wings','picture','pic','photo','image','video','reel',
     'লাইট','হেডলাইট','হেড লাইট','বাল্ব','প্রজেক্টর','ফগ লাইট','ছবি','ফটো','ভিডিও','দাম','price'
   ].map(normalizeText));
-  const AUTO_ALIAS_NOISE = new Set(['বাইক','ও','কার','এবং','and','for','motorcycle','bike','car','led','এলইডি','light','lights','লাইট','ফোগ','fog','spotlight','স্পটলাইট','projector','প্রজেক্টর','headlight','হেডলাইট','with','উইথ','এর','the','a','of','universal','mini','মিনি','বাইকের','গাড়ির'].map(normalizeText));
+  const AUTO_ALIAS_NOISE = new Set([
+    'বাইক','ও','কার','এবং','and','for','motorcycle','bike','car','led','এলইডি','light','lights','লাইট',
+    'ফোগ','fog','spotlight','স্পটলাইট','projector','প্রজেক্টর','headlight','হেডলাইট','with','উইথ',
+    'এর','the','a','of','universal','mini','মিনি','বাইকের','গাড়ির','গাড়ি','মডেল','model',
+    'modification','accessories','waterproof','dustproof','high','brightness','dual','color','beam',
+    'projection','super','bright','laser','bulb','new','best','quality','item','product',
+    'মডিফিকেশন','এক্সেসরিজ','ওয়াটারপ্রুফ','ওয়াটারপ্রুফ','লাইটিং'
+  ].map(normalizeText));
   let autoAliasCache = { key: null, map: new Map() };
 
   const AUTOMATED_META_ECHO_RE = /^(?:hi\s+[^!]+!\s*please let us know how we can help you\.?|call now for faster service\.?|an audio call prompt was sent\.?|thanks? for (?:messaging|contacting) us\.?|we(?:'ve| have) received your message\.?|আপনার মেসেজের জন্য ধন্যবাদ)/i;
@@ -41,7 +48,8 @@ module.exports = function initBotCore(ctx) {
   }
   function autoAliasUseful(alias) {
     if (!alias || alias.length < 4 || alias.length > 60 || GENERIC_PRODUCT_IDENTIFIERS.has(alias)) return false;
-    return alias.split(' ').filter(w => w && !AUTO_ALIAS_NOISE.has(w)).join('').length >= 3;
+    const nonNoise = alias.split(' ').filter(w => w && !AUTO_ALIAS_NOISE.has(w));
+    return nonNoise.length >= 2 || (nonNoise.length === 1 && nonNoise[0].length >= 5);
   }
   function rebuildAutoAliases(key) {
     const perProduct = new Map(), counts = new Map();
@@ -56,7 +64,8 @@ module.exports = function initBotCore(ctx) {
       }
       for (const kw of [...(Array.isArray(p.keywords) ? p.keywords : []), ...(Array.isArray(p.tags) ? p.tags : [])]) {
         const a = normalizeText(String(kw).replace(/_/g, ' '));
-        if (a.includes(' ') && a.length >= 8) add(a);
+        const meaningfulWords = a.split(' ').filter(w => w && !AUTO_ALIAS_NOISE.has(w));
+        if (meaningfulWords.length >= 2 && a.length >= 8) add(a);
       }
       perProduct.set(String(p.id), set);
       for (const a of set) counts.set(a, (counts.get(a) || 0) + 1);
@@ -83,7 +92,7 @@ module.exports = function initBotCore(ctx) {
     return null;
   }
   function findBestProductFuzzy(query) {
-    const qTokens = tokenize(query);
+    const qTokens = tokenize(query).filter(t => !AUTO_ALIAS_NOISE.has(t));
     if (!qTokens.length) return null;
     const qSk = banglaSkeleton(query);
     const scored = [];
@@ -92,13 +101,14 @@ module.exports = function initBotCore(ctx) {
       let best = 0;
       for (const ident of idents) {
         const iSk = banglaSkeleton(ident);
-        if (iSk.length >= 4 && qSk.includes(iSk)) { best = Math.max(best, 40); continue; }
-        const iWords = ident.split(/\s+/).filter(Boolean);
+        if (iSk.length >= 5 && qSk.includes(iSk)) { best = Math.max(best, 40); continue; }
+        const iWords = ident.split(/\s+/).filter(w => w && !AUTO_ALIAS_NOISE.has(w));
+        if (!iWords.length) continue;
         let hits = 0;
         for (const qt of qTokens) {
           if (iWords.some(iw => tokenFuzzyMatches(qt, iw))) hits++;
         }
-        if (hits >= 2 || (hits === 1 && iWords.length <= 2 && qTokens.some(t => t.length >= 4))) {
+        if (hits >= 2 || (hits === 1 && iWords.length === 1 && iWords[0].length >= 5 && qTokens.some(t => t.length >= 5))) {
           best = Math.max(best, hits * 15);
         }
       }
@@ -113,9 +123,9 @@ module.exports = function initBotCore(ctx) {
     const active = findActiveProduct(senderId);
     if (active) return active;
     const history = ctx.getHistory(senderId);
-    for (let i = history.length - 1; i >= 0; i--) { if (history[i].role !== 'user') continue; const p = findExactProduct(history[i].text); if (p) return p; }
+    for (let i = history.length - 1; i >= 0; i--) { if (history[i].role !== 'user') continue; const p = findExactProduct(history[i].text, false); if (p) return p; }
     const memory = ctx.getCustomerMemory(senderId);
-    for (const fact of [...(memory?.facts || [])].reverse()) { const p = findExactProduct(fact); if (p) return p; }
+    for (const fact of [...(memory?.facts || [])].reverse()) { const p = findExactProduct(fact, false); if (p) return p; }
     return null;
   }
   function productScore(query, product) {
@@ -199,7 +209,6 @@ module.exports = function initBotCore(ctx) {
     if (topic.product && namedProduct && String(namedProduct.id) !== String(topic.product.id)) return true;
     const faqCategories = detectCategoryKeys(faqText);
     if (topic.category && faqCategories.length) {
-      // Reject FAQs that mention a different category (prevents multi-product FAQs from leaking fog light to headlight)
       if (!faqCategories.includes(topic.category) || faqCategories.some(cat => cat !== topic.category)) return true;
     }
     return false;
@@ -336,11 +345,13 @@ module.exports = function initBotCore(ctx) {
     const out = (product, categoryProducts = [], category = null, explicit = false) =>
       ({ product: product || null, categoryProducts, category: category || (product ? getProductCategoryKey(product) : null), explicit });
 
-    const named = findExactProduct(text);
-    if (named) { rememberActiveProduct(id, named); return out(named, [], null, true); }
-
     const active = findActiveProduct(id);
     const activeCat = active ? getProductCategoryKey(active) : getActiveCategory(id);
+
+    // If an active product is already locked, NEVER switch it via loose fuzzy/tag matching!
+    // Require either an exact identifier match (useAuto=false) or a strong category switch.
+    const named = findExactProduct(text, !active);
+    if (named) { rememberActiveProduct(id, named); return out(named, [], null, true); }
 
     const requested = activeCat ? isStrongCategorySwitch(text, activeCat) : getExplicitProductCategoryIntent(text);
     if (requested) {
