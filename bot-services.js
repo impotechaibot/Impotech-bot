@@ -68,7 +68,7 @@ const STOPWORDS = new Set([
   'এর','এই','এটা','এটি','ওটা','ওই','সেই','কি','কী','কত','কতো','কেমন','কোন','কোনটা','কিভাবে','কীভাবে','হবে','হয়','হলে','আছে','নেই',
   'আমি','আমার','আমাকে','আপনি','আপনার','আপনাদের','দেন','দিন','দাও','করে','করুন','করেন','করব','করবো','জন্য','থেকে','সাথে','সঙ্গে',
   'আর','নাকি','যে','তো','টা','টি','গুলো','একটু','একটা','বলেন','বলুন','জানতে','চাই','ভাই','ভাইয়া','আপু','স্যার','প্লিজ','হ্যালো','হাই',
-  'লাইট','লাইটের','দাম','মূল্য','প্রাইস','price','prise','rate','koto','dam',
+  'লাইট','লাইটের','দাম','মূল্য','প্রাইস','মডেল','বাইক','বাইকের','গাড়ি','গাড়ির','price','prise','rate','koto','dam','er','ta','ti','model','bike','car',
   'the','is','are','an','of','to','for','and','in','on','it','this','that','what','how','much','can','you','me','my','do','does','please','hi','hello','ok'
 ].map(normalizeText));
 
@@ -368,7 +368,7 @@ function detectCustomerTone(text = '') {
   if (hasBangla) {
     script = 'bangla';
   } else if (hasLatin) {
-    const banglishHits = /\b(?:vai|bhai|vaiya|bhaijan|koto|dam|daam|prise|taka|tk|lagbe|lagbo|hobe|hoba|nibo|nebo|kinbo|kinte|nite|ache|ase|ace|kothay|kivabe|kibhabe|kemne|aita|eita|eta|ota|chobi|sob|gadi|gari|bhalo|valo|kom|korbo|koren|din|den|dao|chai|cai|cacchi|dhonnobad|accha|thik|soho|shoho)\b/i.test(t);
+    const banglishHits = /\b(?:vai|bhai|vaiya|bhaijan|koto|dam|daam|prise|taka|tk|lagbe|lagbo|hobe|hoba|nibo|nebo|kinbo|kinte|nite|ache|ase|ace|kothay|kivabe|kibhabe|kemne|aita|eita|eta|ota|chobi|sob|shob|gadi|gari|bhalo|valo|kom|korbo|koren|kora|korte|din|den|dao|chai|cai|cacchi|dhonnobad|accha|thik|soho|shoho|er|ta|ti|te|amar|amader|apnar|apnara|kono|jabe|lagano|bosbe|parbo|parbe|nai|ji|jii|ekta|akta|duita|lagte|pare|keno|ki|na)\b/i.test(t);
     script = banglishHits ? 'banglish' : 'english';
   }
 
@@ -830,7 +830,7 @@ RUNNER / OTHER~Skymate 110 / AD80S~Runner Skymate 110;Skymate 110;Runner AD80S;A
 RUNNER / OTHER~Keeway RKS 125 / RKS 150 / CBS~Keeway RKS 125;RKS 125;Keeway RKS 150;RKS 150;Keeway RKS CBS;RKS CBS~2015-2023~124.8-148 CC~H4~Direct Plug-and-Play
 RUNNER / OTHER~Keeway Superlight 150 / K-Light 150/200~Keeway Superlight 150;Superlight 150;Keeway K-Light 150;K-Light 150;Keeway K-Light 200;K-Light 200~2016-2026~149.3-197 CC~H4~Direct Plug-and-Play
 RUNNER / OTHER~Keeway Magnet 100~Keeway Magnet 100;Magnet 100~2016-2022~99 CC~HS1 / H4~Direct Plug-and-Play
-RUNNER / OTHER~Lifan KPR 150 / KPR 165 (Halogen)~Lifan KPR 150;KPR 150;Lifan KPR 165;KPR 165 Halogen~2015-2026~149-165 CC~H4~Direct Plug-and-Play
+RUNNER / OTHER~Lifan KPR 150 / KPR 165 (Halogen Carb)~Lifan KPR 150;KPR 150;Lifan KPR 165;KPR 165 Halogen;KPR 165 Carb~2015-2026~149-165 CC~H4~Direct Plug-and-Play
 RUNNER / OTHER~Lifan Victor R 100 / KP Mini 150~Lifan Victor R 100;Victor R 100;Lifan KP Mini 150;KP Mini 150~2016-2024~100-150 CC~H4 / HS1~Direct Plug-and-Play
 RUNNER / OTHER~Speeder Countryman 165~Speeder Countryman 165;Countryman 165~2018-2026~163.7 CC~H4~Direct Plug-and-Play
 RUNNER / OTHER~Speeder FX 150~Speeder FX 150;FX 150~2017-2023~150 CC~H4~Direct Plug-and-Play
@@ -867,7 +867,8 @@ const INCOMPATIBLE_HEADLIGHT_BIKES = [
   { name: 'Bajaj Pulsar N160 / N250 / F250', re: /pulsar\s*[nf]\s*(?:160|250)|পালসার\s*[এনএফ]\s*(?:১৬০|২৫০)|\bn\s*160\b|\bn\s*250\b/i },
   { name: 'Hero Xtreme 160R / Thriller 160R / Hunk 150R', re: /(?:xtreme|thriller|এক্সট্রিম|থ্রিলার)\s*160|hunk\s*150\s*r/i },
   { name: 'Honda Hornet 2.0 / SP 160 / CBR 150R', re: /hornet\s*2\.?0|sp\s*160|cbr\s*150|cb\s*150\s*r/i },
-  { name: 'TVS Apache RTR 160 4V (LED) / 200 4V (LED)', re: /apache.*(?:160\s*4v.*(?:led|bs6|fi|202[1-6])|200\s*4v)/i }
+  { name: 'TVS Apache RTR 160 4V (LED) / 200 4V (LED)', re: /apache.*(?:160\s*4v.*(?:led|bs6|fi|202[1-6])|200\s*4v)/i },
+  { name: 'Lifan KPR 165 FI / KPR 165R FI (Projector LED)', re: /(?:lifan\s*)?kpr\s*165\s*r?\s*(?:e?fi|led)|লিফান\s*কেপিআর\s*১৬৫\s*এফআই/i }
 ];
 
 function findIncompatibleHeadlightBike(text = '') {
@@ -939,7 +940,7 @@ function isVehicleHeadlightFitmentInquiry(currentText = '', recentContext = '', 
     && !/(?:দাম|মূল্য|price|কত\s*টাকা|কতো|খরচ|বিল|bill|delivery|ডেলিভারি|quantity|পরিমাণ)/i.test(current);
   const mentionsPlugOrSocket = /(?:plug|প্লাগ|socket|সকেট|h\s*-?\s*4|hs\s*-?\s*1|3\s*-?\s*pin|৩\s*পিন|তিন\s*পিন)/i.test(current);
   const asksPlugMatch = mentionsPlugOrSocket && /(?:মিলবে|মিলে|ম্যাচ|match|fit|ফিট|হবে|লাগবে|সাপোর্ট|support|compatible|লাগানো)/i.test(current);
-  const vehicleMentioned = /(?:বাইক|মোটরসাইকেল|bike|motorcycle|motorbike|গাড়ি|কার|\bcar\b|cng|সিএনজি|বাস|\bbus\b|ট্রাক|truck|ভ্যান|\bvan\b|পিকআপ|pickup|যানবাহন|vehicle|মডেল|\bmodel\b|discover|ডিসকভার|pulsar|পালসার|apache|অ্যাপাচি|yamaha|bajaj|\btvs\b|hero|honda|suzuki|gixxer|xblade|splendor|fz\s*\d*|r15|mt15|corolla|allion|premio|hiace|civic|alto|wagon\s*r|swift|nissan|toyota|mahindra|\btata\b|টাটা|ex2|ace|mitsubishi|duke|avenger|অ্যাভেঞ্জার)/i.test(context);
+  const vehicleMentioned = /(?:বাইক|মোটরসাইকেল|bike|motorcycle|motorbike|গাড়ি|কার|\bcar\b|cng|সিএনজি|বাস|\bbus\b|ট্রাক|truck|ভ্যান|\bvan\b|পিকআপ|pickup|যানবাহন|vehicle|মডেল|\bmodel\b|discover|ডিসকভার|pulsar|পালসার|apache|অ্যাপাচি|yamaha|bajaj|\btvs\b|hero|honda|suzuki|gixxer|xblade|splendor|fz\s*\d*|r15|mt15|corolla|allion|premio|hiace|civic|alto|wagon\s*r|swift|nissan|toyota|mahindra|\btata\b|টাটা|ex2|ace|mitsubishi|duke|avenger|অ্যাভেঞ্জার|lifan|kpr)/i.test(context);
   const headlightContext = /(?:হেড\s*লাইট|হেডলাইট|head\s*light|headlight|headlamp|head\s*lamp|বাল্ব|bulb|projector|প্রজেক্টর|প্রজেকশন|plug|প্লাগ|socket|সকেট|h\s*-?\s*4|hs\s*-?\s*1|3\s*-?\s*pin|৩\s*পিন|তিন\s*পিন|ফিটমেন্ট)/i.test(context);
   const knownModelInContext = Boolean(findIncompatibleHeadlightBike(current) || findVehicleCompatibility(current) || findVehicleCompatibility(context));
   return (vehicleMentioned || knownModelInContext) && (headlightContext || knownModelInContext) && (asksFitOrMatch || asksPlugMatch || genericFitmentFollowup);
