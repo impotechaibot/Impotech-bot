@@ -1,8 +1,6 @@
-
 /*
- * ImpoTech Messenger Bot — v23.0
- * Features: 30-Day Human Takeover, Admin-Style Self-Learning, Suggestions OFF by Default (Strict Single-Product),
- * Out-of-Catalog Text & Vision Handling, Catalog-Verified Universal vs Non-Universal Fitment, and 6m + 20m Follow-ups.
+ * ImpoTech Messenger Bot — v23.1
+ * Features: 30-Day Human Takeover, Self-Learning, Single-Product Focus, Media Link Delivery + 1m Media-Return Follow-up, 6m + 20m Follow-ups
  */
 'use strict';
 
@@ -28,7 +26,7 @@ const {
   isPriceBargainObjection, buildPriceBargainReply, extractVehicleTypePreference, extractAngelWingsColor,
   isUniversal12VFitmentQuestion, buildUniversal12VFitmentReply,
   MAX_ORDER_QTY, isExplicitOrderIntent, isHowToOrderQuestion, isYes, isNo,
-  extractPhone, stripPhones, looksLikeQuestion, BD_PLACE_RE, cleanAddress, extractAddress,
+  extractPhone, stripPhones, looksLikeQuestion, BD_PLACE_RE, extractAddress,
   isBillingQuestion, extractQuantity, getDeliveryFee, shortProductName, buildSmartBillReply,
   VEHICLE_FITMENT_DATA, findIncompatibleHeadlightBike, buildIncompatibleHeadlightReply,
   findVehicleCompatibility, buildVehicleFitmentReply, isVehicleHeadlightFitmentInquiry,
@@ -39,7 +37,6 @@ const {
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '50mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
-
 app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
@@ -48,9 +45,6 @@ app.use((req, res, next) => {
   next();
 });
 
-// -----------------------------------------------------------------------------
-// Configuration
-// -----------------------------------------------------------------------------
 const PORT = Number(process.env.PORT) || 10000;
 const PAGE_ACCESS_TOKEN = process.env.PAGE_ACCESS_TOKEN || process.env.META_ACCESS_TOKEN || '';
 const VERIFY_TOKEN = process.env.VERIFY_TOKEN || '';
@@ -64,7 +58,7 @@ const CATALOG_FILE = process.env.CATALOG_FILE || 'catalog.json';
 const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
 const GRAPH_API_VERSION = process.env.GRAPH_API_VERSION || 'v18.0';
 const REQUIRE_ADMIN_SECRET = process.env.REQUIRE_ADMIN_SECRET !== 'false';
-const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const OPENROUTER_URL = 'https://openrouter.ai/api/api/v1/chat/completions'.replace('/api/api/', '/api/');
 const TEXT_MODEL = 'xiaomi/mimo-v2.6-flash';
 const VISION_MODEL = process.env.VISION_MODEL || TEXT_MODEL;
 const FALLBACK_TEXT_MODEL = String(process.env.FALLBACK_TEXT_MODEL || '').trim();
@@ -83,6 +77,11 @@ const MEMORY_RETENTION_DAYS = 35;
 const MEMORY_RETENTION_MS = MEMORY_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 const DUPLICATE_WINDOW_MS = 5 * 60 * 1000;
 const FOLLOWUP_DELAY_MS = 23 * 60 * 60 * 1000;
+const MEDIA_RETURN_FOLLOWUP_MS = (() => {
+  const n = Number(process.env.MEDIA_RETURN_FOLLOWUP_SECONDS);
+  if (process.env.MEDIA_RETURN_FOLLOWUP_SECONDS !== undefined && Number.isFinite(n)) return n <= 0 ? 0 : Math.min(n, 600) * 1000;
+  return 60 * 1000;
+})();
 const QUICK_FOLLOWUP_DELAY_MS = (() => {
   const n = Number(process.env.QUICK_FOLLOWUP_MINUTES);
   if (process.env.QUICK_FOLLOWUP_MINUTES !== undefined && Number.isFinite(n)) return n <= 0 ? 0 : Math.min(n, 60) * 60000;
@@ -102,16 +101,11 @@ const REPLY_DELAY_MS = (() => {
 const AUTO_REPLY_COMMENTS = process.env.AUTO_REPLY_COMMENTS !== 'false';
 const AUTO_HANDOVER_ON_PHONE_ONLY = process.env.AUTO_HANDOVER_ON_PHONE_ONLY === 'true';
 const AUTO_TAKEOVER_ON_ADMIN_REPLY = process.env.AUTO_TAKEOVER_ON_ADMIN_REPLY !== 'false';
-// Default 30 days (minimum 20-30 days permanence for human takeover)
 const HUMAN_REPLY_PAUSE_MS = (() => {
   const days = Number(process.env.HUMAN_REPLY_PAUSE_DAYS);
-  if (process.env.HUMAN_REPLY_PAUSE_DAYS !== undefined && Number.isFinite(days)) {
-    return days <= 0 ? 0 : Math.max(20, days) * 24 * 60 * 60 * 1000;
-  }
+  if (process.env.HUMAN_REPLY_PAUSE_DAYS !== undefined && Number.isFinite(days)) return days <= 0 ? 0 : Math.max(20, days) * 24 * 60 * 60 * 1000;
   const mins = Number(process.env.HUMAN_REPLY_PAUSE_MINUTES);
-  if (process.env.HUMAN_REPLY_PAUSE_MINUTES !== undefined && Number.isFinite(mins)) {
-    return mins <= 0 ? 0 : Math.max(mins, 20 * 24 * 60) * 60000;
-  }
+  if (process.env.HUMAN_REPLY_PAUSE_MINUTES !== undefined && Number.isFinite(mins)) return mins <= 0 ? 0 : Math.max(mins, 20 * 24 * 60) * 60000;
   return 30 * 24 * 60 * 60 * 1000;
 })();
 const HUMAN_ECHO_IGNORE_RE = (() => { try { return new RegExp(process.env.HUMAN_ECHO_IGNORE_REGEX || 'আসসালামু আলাইকুম[\\s\\S]{0,60}স্বাগতম', 'i'); } catch (_) { return null; } })();
@@ -123,12 +117,10 @@ const ONE_OFF_PAUSE_MS = (() => { const n = Number(process.env.ONE_OFF_PAUSE_MIN
 const SUGGESTIONS_ENABLED = process.env.SUGGESTIONS_ENABLED === 'true';
 const SALES_QUESTIONS_ENABLED = process.env.SALES_QUESTIONS === 'true';
 const chatControlStats = { echoEvents: 0, lastEchoAt: null, lastEchoRecipientId: null, lastEchoText: null, lastEchoCommand: null, commandsHandled: 0, lastCommand: null, lastCommandAt: null, lastCommandSource: null, lastEchoError: null, webhookSubscription: null };
-const loginAttempts = new Map();
-const postCaptionCache = new Map();
+const loginAttempts = new Map(), postCaptionCache = new Map();
 const CATALOG_SYNC_MODE = String(process.env.CATALOG_SYNC_MODE || 'replace').toLowerCase() === 'merge' ? 'merge' : 'replace';
 const CATALOG_REFRESH_INTERVAL_MS = (() => {
-  const raw = process.env.CATALOG_REFRESH_INTERVAL_MS ?? process.env.CATALOG_AUTO_REFRESH_MS;
-  const n = Number(raw);
+  const raw = process.env.CATALOG_REFRESH_INTERVAL_MS ?? process.env.CATALOG_AUTO_REFRESH_MS, n = Number(raw);
   if (raw === undefined || !Number.isFinite(n)) return 120000;
   return n <= 0 ? 0 : Math.max(n, 30000);
 })();
@@ -138,7 +130,6 @@ const LEGACY_DATA_FILE = path.join(__dirname, 'storage_data.json');
 const HANDOVER_MARKER = '[HANDOVER_REQUIRED]';
 const FOLLOWUP_MESSAGE = 'আপনার বাইক বা গাড়ির লাইট ও ডেলিভারি সম্পর্কে আরও কোনো প্রশ্ন থাকলে জানাতে পারেন—আমি সাহায্য করতে আছি 😊';
 const IMPOTECH_WEBSITE_URL = 'https://www.impotech.shop';
-
 const TWO_STAGE_AI = false;
 const STT_PROVIDER = String(process.env.STT_PROVIDER || 'openrouter').toLowerCase();
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
@@ -148,48 +139,21 @@ const ROLLOUT_PERCENT_ENV = (() => { const n = Number(process.env.ROLLOUT_PERCEN
 
 if (!DATABASE_URL) console.warn('[DB] DATABASE_URL/POSTGRES_URL is missing; using in-memory state only.');
 function sanitizePgUrl(url) {
-  const raw = String(url || ''), q = raw.indexOf('?');
-  if (q < 0) return raw;
+  const raw = String(url || ''), q = raw.indexOf('?'); if (q < 0) return raw;
   const kept = raw.slice(q + 1).split('&').filter(p => p && !/^(?:sslmode|channel_binding)=/i.test(p));
   return kept.length ? (raw.slice(0, q) + '?' + kept.join('&')) : raw.slice(0, q);
 }
 const PG_URL_SSLMODE = (String(DATABASE_URL).match(/[?&]sslmode=([^&]+)/i) || [])[1] || '';
-const PG_SSL_OPTION = (process.env.PGSSLMODE === 'disable' || /^disable$/i.test(PG_URL_SSLMODE))
-  ? false
-  : { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED === 'true' };
-const pool = DATABASE_URL ? new Pool({
-  connectionString: sanitizePgUrl(DATABASE_URL),
-  ssl: PG_SSL_OPTION,
-  max: Number(process.env.PG_POOL_MAX) || 10,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000
-}) : null;
+const PG_SSL_OPTION = (process.env.PGSSLMODE === 'disable' || /^disable$/i.test(PG_URL_SSLMODE)) ? false : { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED === 'true' };
+const pool = DATABASE_URL ? new Pool({ connectionString: sanitizePgUrl(DATABASE_URL), ssl: PG_SSL_OPTION, max: Number(process.env.PG_POOL_MAX) || 10, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000 }) : null;
 if (pool) pool.on('error', err => console.error('[DB] Unexpected pool error:', err.message));
 
-// -----------------------------------------------------------------------------
-// State, Memory & PostgreSQL Persistence
-// -----------------------------------------------------------------------------
-let products = [];
-let faqs = [];
-let catalogExtras = {};
+let products = [], faqs = [], catalogExtras = {}, catalogDirty = false;
 let catalogMeta = { version: null, updatedAt: null, source: 'local', lastSyncAt: null, lastPullAt: null, lastSyncError: null };
-let catalogDirty = false;
-let db = {
-  isGlobalPaused: false, takeovers: {}, customers: {}, messages: [], orders: [],
-  customerMemory: {}, scheduledFollowups: {}, quickFollowups: {}, pendingHandover: {}, orderDrafts: {}
-};
-const customerHistory = new Map();
-const processedMessageIds = new Map();
-const botSentMids = new Map();
-const customerQueues = new Map();
-const followupTimers = new Map();
-const quickFollowupTimers = new Map();
-let persistChain = Promise.resolve();
-let persistQueued = false;
-let evalCapture = null;
-let sentry = null;
-let redisClient = null;
-let core;
+let db = { isGlobalPaused: false, takeovers: {}, customers: {}, messages: [], orders: [], customerMemory: {}, scheduledFollowups: {}, quickFollowups: {}, mediaReturnFollowups: {}, pendingHandover: {}, orderDrafts: {} };
+const customerHistory = new Map(), processedMessageIds = new Map(), botSentMids = new Map(), customerQueues = new Map();
+const followupTimers = new Map(), quickFollowupTimers = new Map(), mediaReturnTimers = new Map();
+let persistChain = Promise.resolve(), persistQueued = false, evalCapture = null, sentry = null, redisClient = null, core;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -197,7 +161,7 @@ function ensureStorageShape() {
   if (!db || typeof db !== 'object' || Array.isArray(db)) db = {};
   if (typeof db.isGlobalPaused !== 'boolean') db.isGlobalPaused = false;
   delete db.campaignAttribution;
-  for (const key of ['takeovers', 'customers', 'customerMemory', 'scheduledFollowups', 'quickFollowups', 'pendingHandover', 'orderDrafts']) {
+  for (const key of ['takeovers', 'customers', 'customerMemory', 'scheduledFollowups', 'quickFollowups', 'mediaReturnFollowups', 'pendingHandover', 'orderDrafts']) {
     if (!db[key] || typeof db[key] !== 'object' || Array.isArray(db[key])) db[key] = {};
   }
   if (!Array.isArray(db.messages)) db.messages = [];
@@ -205,10 +169,7 @@ function ensureStorageShape() {
 }
 function insertMessageRow(m) {
   if (!pool) return Promise.resolve();
-  return pool.query(
-    'INSERT INTO impotech_messages(id,sender_id,sender,text,message_id,ts) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING',
-    [m.id, String(m.senderId), String(m.sender), String(m.text ?? ''), m.messageId ? String(m.messageId) : null, m.timestamp || new Date().toISOString()]
-  ).catch(err => console.error('[DB] message insert failed:', err.message));
+  return pool.query('INSERT INTO impotech_messages(id,sender_id,sender,text,message_id,ts) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING', [m.id, String(m.senderId), String(m.sender), String(m.text ?? ''), m.messageId ? String(m.messageId) : null, m.timestamp || new Date().toISOString()]).catch(err => console.error('[DB] message insert failed:', err.message));
 }
 async function initMessageTable() {
   db.settings = db.settings && typeof db.settings === 'object' ? db.settings : {};
@@ -220,11 +181,7 @@ async function initMessageTable() {
   const recent = await pool.query('SELECT id, sender_id, sender, text, message_id, ts FROM impotech_messages ORDER BY ts DESC LIMIT $1', [MESSAGE_RETENTION_LIMIT]);
   db.messages = recent.rows.reverse().map(r => ({ id: r.id, senderId: r.sender_id, sender: r.sender, text: r.text, messageId: r.message_id, timestamp: new Date(r.ts).toISOString() }));
 }
-function stateForPersist() {
-  if (!pool) return db;
-  const { messages, ...rest } = db;
-  return rest;
-}
+function stateForPersist() { if (!pool) return db; const { messages, ...rest } = db; return rest; }
 async function initDatabase() {
   if (!pool) {
     try { if (fs.existsSync(LEGACY_DATA_FILE)) { db = { ...db, ...JSON.parse(fs.readFileSync(LEGACY_DATA_FILE, 'utf8')) }; ensureStorageShape(); } } catch (err) { console.error('[STORAGE] Legacy load failed:', err.message); }
@@ -233,55 +190,40 @@ async function initDatabase() {
   await pool.query('CREATE TABLE IF NOT EXISTS impotech_app_state (state_key TEXT PRIMARY KEY, state_json JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
   const result = await pool.query('SELECT state_json FROM impotech_app_state WHERE state_key = $1', ['main']);
   if (result.rows[0]?.state_json) {
-    db = { ...db, ...result.rows[0].state_json };
-    ensureStorageShape();
+    db = { ...db, ...result.rows[0].state_json }; ensureStorageShape();
     console.log('[DB] Restored ' + db.messages.length + ' messages, ' + db.orders.length + ' orders, ' + Object.keys(db.customerMemory).length + ' memories');
   } else {
     try {
       if (fs.existsSync(LEGACY_DATA_FILE)) {
-        db = { ...db, ...JSON.parse(fs.readFileSync(LEGACY_DATA_FILE, 'utf8')) };
-        ensureStorageShape();
+        db = { ...db, ...JSON.parse(fs.readFileSync(LEGACY_DATA_FILE, 'utf8')) }; ensureStorageShape();
         await pool.query('INSERT INTO impotech_app_state(state_key,state_json) VALUES($1,$2::jsonb) ON CONFLICT(state_key) DO NOTHING', ['main', JSON.stringify(stateForPersist())]);
       }
     } catch (err) { console.error('[DB] Legacy migration failed:', err.message); }
   }
-  ensureStorageShape();
-  await initMessageTable();
+  ensureStorageShape(); await initMessageTable();
 }
 function saveStorage() {
   ensureStorageShape();
-  if (!pool) return true;
-  if (persistQueued) return true;
+  if (!pool || persistQueued) return true;
   persistQueued = true;
   persistChain = persistChain.then(async () => {
     persistQueued = false;
-    try {
-      await pool.query(
-        'INSERT INTO impotech_app_state(state_key,state_json,updated_at) VALUES($1,$2::jsonb,NOW()) ON CONFLICT(state_key) DO UPDATE SET state_json=EXCLUDED.state_json, updated_at=NOW()',
-        ['main', JSON.stringify(stateForPersist())]
-      );
-    } catch (err) { console.error('[DB] State persistence failed:', err.message); }
+    try { await pool.query('INSERT INTO impotech_app_state(state_key,state_json,updated_at) VALUES($1,$2::jsonb,NOW()) ON CONFLICT(state_key) DO UPDATE SET state_json=EXCLUDED.state_json, updated_at=NOW()', ['main', JSON.stringify(stateForPersist())]); }
+    catch (err) { console.error('[DB] State persistence failed:', err.message); }
   });
   return true;
 }
-
 function repairCustomerTopicsFromCatalog() {
-  if (!products.length || !db?.customers) return 0;
-  let repaired = 0;
+  if (!products.length || !db?.customers) return 0; let repaired = 0;
   for (const c of Object.values(db.customers)) {
     if (!c || !c.activeProductId) continue;
-    const prod = products.find(p => String(p.id) === String(c.activeProductId));
-    if (!prod) continue;
+    const prod = products.find(p => String(p.id) === String(c.activeProductId)); if (!prod) continue;
     const trueCat = getProductCategoryKey(prod);
-    if (trueCat && c.activeCategory !== trueCat) {
-      c.activeCategory = trueCat;
-      repaired++;
-    }
+    if (trueCat && c.activeCategory !== trueCat) { c.activeCategory = trueCat; repaired++; }
   }
   if (repaired > 0) saveStorage();
   return repaired;
 }
-
 function addStoredMessage(message) {
   db.messages.push(message);
   if (db.messages.length > MESSAGE_RETENTION_LIMIT) db.messages.splice(0, db.messages.length - MESSAGE_RETENTION_LIMIT);
@@ -292,23 +234,16 @@ function ensureCustomer(senderId) {
   if (!db.customers[id]) db.customers[id] = { id, name: 'Customer ' + id.slice(-4), messageCount: 0, firstContactAt: Date.now() };
   return db.customers[id];
 }
-function isFreshTimestamp(iso) {
-  if (!iso) return true;
-  const t = new Date(iso).getTime();
-  return !Number.isFinite(t) || Date.now() - t <= MEMORY_RETENTION_MS;
-}
+function isFreshTimestamp(iso) { if (!iso) return true; const t = new Date(iso).getTime(); return !Number.isFinite(t) || Date.now() - t <= MEMORY_RETENTION_MS; }
 function getCustomerMemory(senderId) {
   const id = String(senderId || ''); if (!id) return null;
   if (!db.customerMemory[id]) db.customerMemory[id] = { senderId: id, facts: [], preferences: [], summary: '', updatedAt: null };
   const m = db.customerMemory[id];
-  if (!Array.isArray(m.facts)) m.facts = [];
-  if (!Array.isArray(m.preferences)) m.preferences = [];
-  if (typeof m.summary !== 'string') m.summary = '';
+  if (!Array.isArray(m.facts)) m.facts = []; if (!Array.isArray(m.preferences)) m.preferences = []; if (typeof m.summary !== 'string') m.summary = '';
   return m;
 }
 function addUniqueMemoryItem(list, value, maxItems = 30) {
-  const text = String(value || '').trim();
-  if (!text || text.length > 220) return list;
+  const text = String(value || '').trim(); if (!text || text.length > 220) return list;
   const key = normalizeText(text);
   if (key && !list.some(item => normalizeText(item) === key)) list.push(text);
   if (list.length > maxItems) list.splice(0, list.length - maxItems);
@@ -320,15 +255,10 @@ function getHistory(senderId) {
   const history = [];
   for (const m of db.messages) {
     if (String(m.senderId) !== id) continue;
-    let role;
-    if (['customer', 'user'].includes(m.sender)) role = 'user';
-    else if (['bot', 'assistant', 'admin'].includes(m.sender)) role = 'assistant';
-    else continue;
+    let role; if (['customer', 'user'].includes(m.sender)) role = 'user'; else if (['bot', 'assistant', 'admin'].includes(m.sender)) role = 'assistant'; else continue;
     history.push({ role, text: String(m.text || ''), timestamp: new Date(m.timestamp || Date.now()).getTime() });
   }
-  const limited = history.slice(-HISTORY_LIMIT);
-  customerHistory.set(id, limited);
-  return limited;
+  const limited = history.slice(-HISTORY_LIMIT); customerHistory.set(id, limited); return limited;
 }
 function appendHistory(senderId, role, text) {
   if (!senderId || !text) return;
@@ -348,8 +278,7 @@ function getPreviousAssistantReply(senderId, userText) {
   return null;
 }
 function updateCustomerMemory(senderId, customerText) {
-  const text = String(customerText || '').trim();
-  if (!senderId || !text || text.length > 1000) return;
+  const text = String(customerText || '').trim(); if (!senderId || !text || text.length > 1000) return;
   const id = String(senderId), memory = getCustomerMemory(id), customer = ensureCustomer(id);
   core.resolveConversationTopic(text, id);
   const activeTopic = core.getCurrentTopic(id);
@@ -357,8 +286,7 @@ function updateCustomerMemory(senderId, customerText) {
     const knownVehicle = core.rememberVehicleModel(id, text);
     if (knownVehicle) customer.vehicleModelName = knownVehicle.model;
   }
-  const phone = extractPhone(text);
-  if (phone) customer.phone = phone;
+  const phone = extractPhone(text); if (phone) customer.phone = phone;
   const vehicle = text.match(/(?:আমার|my)\s*(?:বাইক|মোটরসাইকেল|গাড়ি|bike|motorcycle|car)[^।.!?\n]{0,120}/i);
   if (vehicle) addUniqueMemoryItem(memory.preferences, vehicle[0], 20);
   const address = extractAddress(text);
@@ -370,19 +298,15 @@ function updateCustomerMemory(senderId, customerText) {
     memory.recentQuestions.push(text.slice(0, 200));
     if (memory.recentQuestions.length > 10) memory.recentQuestions.splice(0, memory.recentQuestions.length - 10);
   }
-  memory.updatedAt = new Date().toISOString(); customer.lastMemoryUpdatedAt = memory.updatedAt;
-  saveStorage();
+  memory.updatedAt = new Date().toISOString(); customer.lastMemoryUpdatedAt = memory.updatedAt; saveStorage();
 }
 function buildCustomerMemoryContext(senderId) {
-  const id = String(senderId || ''), c = db.customers[id] || {}, m = getCustomerMemory(id), lines = [];
-  const topic = core.getCurrentTopic(id);
+  const id = String(senderId || ''), c = db.customers[id] || {}, m = getCustomerMemory(id), lines = [], topic = core.getCurrentTopic(id);
   if (topic.product) lines.push('বর্তমান আলোচনার পণ্য: ' + topic.product.name + ' (ID ' + topic.product.id + ')');
   else if (topic.category) lines.push('বর্তমান আলোচনার ক্যাটাগরি: ' + getCategoryLabel(topic.category) + ' (নির্দিষ্ট মডেল এখনো ঠিক হয়নি)');
   for (const [pid, s] of Object.entries(c.servedMedia || {})) {
     const p = products.find(x => String(x.id) === pid); if (!p) continue;
-    const done = [];
-    if (s.videos) done.push('ভিডিও লিংক দেওয়া হয়েছে');
-    if (s.images) done.push('ছবি দেওয়া হয়েছে');
+    const done = []; if (s.videos) done.push('ভিডিও লিংক দেওয়া হয়েছে'); if (s.images) done.push('ছবি দেওয়া হয়েছে');
     if (done.length) lines.push(p.name + ': ' + done.join(', ') + '। এগুলো আবার জিজ্ঞেস করবেন না।');
   }
   const facts = (m?.facts || []).filter(f => !/^বর্তমান আলোচ্য পণ্য:|^আলোচিত পণ্য:/.test(String(f))).slice(-6);
@@ -397,10 +321,7 @@ function buildCustomerMemoryContext(senderId) {
 }
 function pruneOldMemory() {
   const cutoff = Date.now() - MEMORY_RETENTION_MS; let changed = false;
-  for (const [id, m] of Object.entries(db.customerMemory)) {
-    const updated = new Date(m.updatedAt || 0).getTime();
-    if (!updated || updated < cutoff) { delete db.customerMemory[id]; changed = true; }
-  }
+  for (const [id, m] of Object.entries(db.customerMemory)) { const updated = new Date(m.updatedAt || 0).getTime(); if (!updated || updated < cutoff) { delete db.customerMemory[id]; changed = true; } }
   for (const [id, c] of Object.entries(db.customers)) {
     const active = new Date(c.lastActive || 0).getTime();
     if (active && active < cutoff) {
@@ -412,80 +333,101 @@ function pruneOldMemory() {
 }
 
 // -----------------------------------------------------------------------------
-// Two-Step Quick Follow-up (Step 1: 6 mins -> Step 2: 20 mins after Step 1)
+// 1-Minute Media Return Follow-up & 2-Step Quick Follow-up
 // -----------------------------------------------------------------------------
-function cancelQuickFollowup(senderId) {
+function detectCatalogMediaKind(text = '') {
+  const urls = extractUrls(text); if (!urls.length) return null;
+  const imgSet = new Set(), vidSet = new Set();
+  for (const p of products) {
+    for (const u of (p?.media?.images || [])) imgSet.add(String(u).trim());
+    for (const u of (p?.media?.videos || [])) vidSet.add(String(u).trim());
+  }
+  for (const u of urls) { if (imgSet.has(u)) return 'images'; if (vidSet.has(u)) return 'videos'; }
+  return null;
+}
+function cancelMediaReturnFollowup(senderId) {
+  const id = String(senderId || ''), t = mediaReturnTimers.get(id);
+  if (t) clearTimeout(t); mediaReturnTimers.delete(id);
+  if (db.mediaReturnFollowups?.[id]) { delete db.mediaReturnFollowups[id]; saveStorage(); }
+}
+function armMediaReturnTimer(senderId) {
+  const id = String(senderId || ''), task = db.mediaReturnFollowups?.[id];
+  if (!task || task.status !== 'PENDING') return;
+  const old = mediaReturnTimers.get(id); if (old) clearTimeout(old);
+  const timer = setTimeout(() => { mediaReturnTimers.delete(id); executeMediaReturnFollowup(id).catch(e => console.error('[MEDIA-RETURN]', e.message)); }, Math.min(Math.max(0, Number(task.dueAt) - Date.now()), 2147483647));
+  if (timer.unref) timer.unref(); mediaReturnTimers.set(id, timer);
+}
+function scheduleMediaReturnFollowup(senderId, mediaKind = 'images') {
+  if (MEDIA_RETURN_FOLLOWUP_MS <= 0 || evalCapture) return;
   const id = String(senderId || '');
-  const t = quickFollowupTimers.get(id);
-  if (t) clearTimeout(t);
-  quickFollowupTimers.delete(id);
+  if (!id || id.startsWith('eval_') || getTakeoverState(id) || core?.customerHasOrder(id)) return;
+  const c = db.customers[id]; if (!c || c.endedConversation) return;
+  cancelMediaReturnFollowup(id);
+  const lastCustomerMessageAt = new Date(c.lastCustomerMessageAt || c.lastActive || 0).getTime();
+  if (!lastCustomerMessageAt) return;
+  db.mediaReturnFollowups[id] = { senderId: id, mediaKind, dueAt: Date.now() + MEDIA_RETURN_FOLLOWUP_MS, lastCustomerMessageAt, status: 'PENDING' };
+  saveStorage(); armMediaReturnTimer(id);
+}
+async function executeMediaReturnFollowup(senderId) {
+  const id = String(senderId || ''), task = db.mediaReturnFollowups?.[id];
+  if (!task || task.status !== 'PENDING') return;
+  const c = db.customers[id];
+  if (!c || getTakeoverState(id) || core?.customerHasOrder(id) || c.endedConversation) { delete db.mediaReturnFollowups[id]; saveStorage(); return; }
+  if (Date.now() < Number(task.dueAt)) { armMediaReturnTimer(id); return; }
+  const lastCust = new Date(c.lastCustomerMessageAt || c.lastActive || 0).getTime();
+  if (!lastCust || Date.now() - lastCust >= 24 * 60 * 60 * 1000 || lastCust > Number(task.lastCustomerMessageAt || 0)) { delete db.mediaReturnFollowups[id]; saveStorage(); return; }
+  delete db.mediaReturnFollowups[id]; saveStorage();
+  const topic = core.getCurrentTopic(id);
+  const text = aiHelper.buildMediaReturnFollowupMessage({ mediaKind: task.mediaKind || 'images', activeProduct: topic.product, activeCategory: topic.category, customerState: c });
+  await sendFacebookMessage(id, text, { isMediaReturnFollowup: true });
+}
+function restoreMediaReturnFollowups() {
+  for (const [id, t] of Object.entries(db.mediaReturnFollowups || {})) {
+    if (!t || t.status !== 'PENDING') continue;
+    if (getTakeoverState(id) || core?.customerHasOrder(id)) { delete db.mediaReturnFollowups[id]; continue; }
+    armMediaReturnTimer(id);
+  }
+  saveStorage();
+}
+
+function cancelQuickFollowup(senderId) {
+  const id = String(senderId || ''), t = quickFollowupTimers.get(id);
+  if (t) clearTimeout(t); quickFollowupTimers.delete(id);
   if (db.quickFollowups?.[id]) { delete db.quickFollowups[id]; saveStorage(); }
 }
 function armQuickFollowupTimer(senderId) {
   const id = String(senderId || ''), task = db.quickFollowups?.[id];
   if (!task || task.status !== 'PENDING') return;
   const old = quickFollowupTimers.get(id); if (old) clearTimeout(old);
-  const waitMs = Math.max(0, Number(task.dueAt) - Date.now());
-  const timer = setTimeout(() => {
-    quickFollowupTimers.delete(id);
-    executeQuickFollowup(id).catch(e => console.error('[QUICK-FOLLOWUP]', e.message));
-  }, Math.min(waitMs, 2147483647));
-  if (timer.unref) timer.unref();
-  quickFollowupTimers.set(id, timer);
+  const timer = setTimeout(() => { quickFollowupTimers.delete(id); executeQuickFollowup(id).catch(e => console.error('[QUICK-FOLLOWUP]', e.message)); }, Math.min(Math.max(0, Number(task.dueAt) - Date.now()), 2147483647));
+  if (timer.unref) timer.unref(); quickFollowupTimers.set(id, timer);
 }
 function scheduleQuickFollowup(senderId, step = 1, customLastCustAt = null) {
   const delayMs = step === 2 ? SECOND_FOLLOWUP_DELAY_MS : QUICK_FOLLOWUP_DELAY_MS;
   if (delayMs <= 0 || evalCapture) return;
   const id = String(senderId || '');
   if (!id || id.startsWith('eval_') || getTakeoverState(id) || core?.customerHasOrder(id)) return;
-  const c = db.customers[id];
-  if (!c || c.quickFollowupSentForTurn || c.endedConversation) return;
+  const c = db.customers[id]; if (!c || c.quickFollowupSentForTurn || c.endedConversation) return;
   cancelQuickFollowup(id);
   const lastCustomerMessageAt = customLastCustAt || new Date(c.lastCustomerMessageAt || c.lastActive || 0).getTime();
-  db.quickFollowups[id] = {
-    senderId: id,
-    step,
-    dueAt: Date.now() + delayMs,
-    lastCustomerMessageAt,
-    status: 'PENDING'
-  };
-  saveStorage();
-  armQuickFollowupTimer(id);
+  db.quickFollowups[id] = { senderId: id, step, dueAt: Date.now() + delayMs, lastCustomerMessageAt, status: 'PENDING' };
+  saveStorage(); armQuickFollowupTimer(id);
 }
 async function executeQuickFollowup(senderId) {
   const id = String(senderId || ''), task = db.quickFollowups?.[id];
   if (!task || task.status !== 'PENDING') return;
-  const step = Number(task.step || 1);
-  const c = db.customers[id];
-  if (!c || getTakeoverState(id) || core?.customerHasOrder(id) || c.quickFollowupSentForTurn || c.endedConversation) {
-    delete db.quickFollowups[id]; saveStorage(); return;
-  }
+  const step = Number(task.step || 1), c = db.customers[id];
+  if (!c || getTakeoverState(id) || core?.customerHasOrder(id) || c.quickFollowupSentForTurn || c.endedConversation) { delete db.quickFollowups[id]; saveStorage(); return; }
   if (Date.now() < Number(task.dueAt)) { armQuickFollowupTimer(id); return; }
   const lastCust = new Date(c.lastCustomerMessageAt || c.lastActive || 0).getTime();
-  if (!lastCust || Date.now() - lastCust >= 24 * 60 * 60 * 1000 || lastCust > Number(task.lastCustomerMessageAt || 0)) {
-    delete db.quickFollowups[id]; saveStorage(); return;
-  }
-
+  if (!lastCust || Date.now() - lastCust >= 24 * 60 * 60 * 1000 || lastCust > Number(task.lastCustomerMessageAt || 0)) { delete db.quickFollowups[id]; saveStorage(); return; }
   delete db.quickFollowups[id];
-  if (step >= 2 || SECOND_FOLLOWUP_DELAY_MS <= 0) {
-    c.quickFollowupSentForTurn = true;
-  }
+  if (step >= 2 || SECOND_FOLLOWUP_DELAY_MS <= 0) c.quickFollowupSentForTurn = true;
   saveStorage();
-
   const topic = core.getCurrentTopic(id);
-  const text = aiHelper.buildQuickFollowupMessage({
-    step,
-    activeProduct: topic.product,
-    activeCategory: topic.category,
-    orderDraft: core.getOrderDraft(id),
-    customerState: c,
-    products,
-    allowSuggestions: isSuggestionsEnabled()
-  });
+  const text = aiHelper.buildQuickFollowupMessage({ step, activeProduct: topic.product, activeCategory: topic.category, orderDraft: core.getOrderDraft(id), customerState: c });
   const sent = await sendFacebookMessage(id, text, { isQuickFollowup: true });
-  if (sent && step === 1 && SECOND_FOLLOWUP_DELAY_MS > 0 && !getTakeoverState(id) && !core?.customerHasOrder(id) && !c.endedConversation) {
-    scheduleQuickFollowup(id, 2, lastCust);
-  }
+  if (sent && step === 1 && SECOND_FOLLOWUP_DELAY_MS > 0 && !getTakeoverState(id) && !core?.customerHasOrder(id) && !c.endedConversation) scheduleQuickFollowup(id, 2, lastCust);
 }
 function restoreQuickFollowups() {
   for (const [id, t] of Object.entries(db.quickFollowups || {})) {
@@ -496,9 +438,6 @@ function restoreQuickFollowups() {
   saveStorage();
 }
 
-// -----------------------------------------------------------------------------
-// Takeover, Messenger Sending & Helpers
-// -----------------------------------------------------------------------------
 function getTakeoverState(customerId) {
   if (!customerId) return !!db.isGlobalPaused;
   const id = String(customerId).trim(); if (db.isGlobalPaused) return true;
@@ -512,17 +451,15 @@ function getTakeoverState(customerId) {
     }
     return t.isPaused;
   }
-  if (db.customers[id] && typeof db.customers[id].takeover === 'boolean') return db.customers[id].takeover;
-  return false;
+  return (db.customers[id] && typeof db.customers[id].takeover === 'boolean') ? db.customers[id].takeover : false;
 }
 async function setTakeoverState(customerId, enabled, reasonStr, options = {}) {
   if (!customerId) return false;
   const id = String(customerId).trim(), on = Boolean(enabled), timestamp = new Date().toISOString();
   const expiresAt = on && Number(options?.expiresInMs) > 0 ? Date.now() + Number(options.expiresInMs) : null;
   db.takeovers[id] = { isPaused: on, reason: reasonStr || (on ? 'Human takeover' : 'Admin resumed AI'), timestamp, ...(expiresAt ? { expiresAt } : {}) };
-  ensureCustomer(id);
-  Object.assign(db.customers[id], { isPaused: on, takeover: on, takeoverUpdatedAt: timestamp });
-  if (on) { if (core) core.cancelFollowup(id); cancelQuickFollowup(id); }
+  ensureCustomer(id); Object.assign(db.customers[id], { isPaused: on, takeover: on, takeoverUpdatedAt: timestamp });
+  if (on) { if (core) core.cancelFollowup(id); cancelQuickFollowup(id); cancelMediaReturnFollowup(id); }
   saveStorage();
   try { await persistChain; } catch (err) { console.error('[ChatControl] Customer pause persistence failed:', err.message); }
   return on;
@@ -550,8 +487,10 @@ async function sendFacebookMessage(recipientId, text, opts = {}) {
         }
       }
     }
-    if (!opts.commentId && recipientId && !opts.isQuickFollowup && !opts.skipQuickFollowup && opts.metadata !== ADMIN_ECHO_METADATA) {
-      scheduleQuickFollowup(recipientId, 1);
+    if (!opts.commentId && recipientId && opts.metadata !== ADMIN_ECHO_METADATA) {
+      const detectedMediaKind = opts.isMediaReply ? (opts.mediaKind || 'images') : detectCatalogMediaKind(finalText);
+      if (detectedMediaKind && !opts.isMediaReturnFollowup && !opts.isQuickFollowup) scheduleMediaReturnFollowup(recipientId, detectedMediaKind);
+      if (!opts.isQuickFollowup && !opts.isMediaReturnFollowup && !opts.skipQuickFollowup) scheduleQuickFollowup(recipientId, 1);
     }
     saveStorage(); return true;
   } catch (err) { console.error('[Messenger] Send error:', err.response?.data?.error?.message || err.message); return false; }
@@ -570,8 +509,7 @@ function enqueueCustomerTask(senderId, fn) {
   const previous = customerQueues.get(senderId) || Promise.resolve();
   const task = previous.catch(() => {}).then(fn);
   customerQueues.set(senderId, task);
-  task.catch(e => console.error('[Webhook] Customer task failed:', e.message))
-    .finally(() => { if (customerQueues.get(senderId) === task) customerQueues.delete(senderId); });
+  task.catch(e => console.error('[Webhook] Customer task failed:', e.message)).finally(() => { if (customerQueues.get(senderId) === task) customerQueues.delete(senderId); });
   return task;
 }
 async function askHandoverConsent(senderId, reason, extraMessage) {
@@ -588,13 +526,7 @@ async function transferToHuman(senderId, reason, customMessage) {
 
 function isPriceQuestion(text = '') { return aiHelper.isPriceQuestionV2(text); }
 function isGenericPriceQuestion(text = '') { return aiHelper.isGenericPriceQuestionV2(text); }
-function getPriceReply(p, opts = {}) {
-  return aiHelper.getPriceReplyV2(p, {
-    delivery: catalogExtras?.delivery || {},
-    freeDelivery: core.isFreeDeliveryProduct(p),
-    ...opts
-  });
-}
+function getPriceReply(p, opts = {}) { return aiHelper.getPriceReplyV2(p, { delivery: catalogExtras?.delivery || {}, freeDelivery: core.isFreeDeliveryProduct(p), ...opts }); }
 function isDraftMode() { return evalCapture ? false : (typeof db.settings?.draftMode === 'boolean' ? db.settings.draftMode : process.env.DRAFT_MODE === 'true'); }
 function isSelfLearningEnabled() { return typeof db.settings?.selfLearning === 'boolean' ? db.settings.selfLearning : process.env.SELF_LEARNING !== 'false'; }
 function isSuggestionsEnabled() { return typeof db.settings?.suggestionsEnabled === 'boolean' ? db.settings.suggestionsEnabled : SUGGESTIONS_ENABLED; }
@@ -615,236 +547,146 @@ async function deliverAIReply(id, text) {
   }
   return sendFacebookMessage(id, text);
 }
-function reportError(err, context = {}) {
-  console.error('[ERROR]', err?.message || err, JSON.stringify(context).slice(0, 300));
-  try { sentry?.captureException(err, { extra: context }); } catch (_) {}
-}
+function reportError(err, context = {}) { console.error('[ERROR]', err?.message || err, JSON.stringify(context).slice(0, 300)); try { sentry?.captureException(err, { extra: context }); } catch (_) {} }
 async function claimMessageId(messageId) {
   if (redisClient) { try { return (await redisClient.set('mid:' + messageId, '1', 'EX', 600, 'NX')) === 'OK'; } catch (_) {} }
   if (processedMessageIds.has(messageId)) return false;
-  processedMessageIds.set(messageId, Date.now());
-  return true;
+  processedMessageIds.set(messageId, Date.now()); return true;
 }
 
-// -----------------------------------------------------------------------------
-// Post / Ad / Referral Context Extractor
-// -----------------------------------------------------------------------------
 function extractAttachmentAndReferralContext(event = {}, message = {}) {
   const texts = [], extraImages = [], urls = [], postIds = [];
   const pushRef = ref => {
     if (!ref || typeof ref !== 'object') return;
     if (ref.ads_context_data?.ad_title) texts.push(ref.ads_context_data.ad_title);
-    if (ref.ads_context_data?.post_id) {
-      urls.push(String(ref.ads_context_data.post_id));
-      postIds.push(String(ref.ads_context_data.post_id));
-    }
+    if (ref.ads_context_data?.post_id) { urls.push(String(ref.ads_context_data.post_id)); postIds.push(String(ref.ads_context_data.post_id)); }
     if (ref.ads_context_data?.photo_url) extraImages.push({ type: 'image', payload: { url: ref.ads_context_data.photo_url } });
     if (ref.ref && typeof ref.ref === 'string' && ref.ref.length > 2) texts.push(ref.ref);
   };
-  pushRef(event.referral);
-  pushRef(message.referral);
-  pushRef(event.postback?.referral);
-
+  pushRef(event.referral); pushRef(message.referral); pushRef(event.postback?.referral);
   for (const att of (message.attachments || [])) {
     if (!att || att.type === 'audio' || att.type === 'image') continue;
     const p = att.payload || {};
-    if (att.title) texts.push(att.title);
-    if (att.url) urls.push(att.url);
-    if (p.title) texts.push(p.title);
-    if (p.subtitle) texts.push(p.subtitle);
-    if (p.description) texts.push(p.description);
-    if (p.text) texts.push(p.text);
-    if (p.url) urls.push(p.url);
+    if (att.title) texts.push(att.title); if (att.url) urls.push(att.url);
+    if (p.title) texts.push(p.title); if (p.subtitle) texts.push(p.subtitle); if (p.description) texts.push(p.description);
+    if (p.text) texts.push(p.text); if (p.url) urls.push(p.url);
     if (p.image_url) extraImages.push({ type: 'image', payload: { url: p.image_url } });
     for (const el of (Array.isArray(p.elements) ? p.elements : [])) {
-      if (el?.title) texts.push(el.title);
-      if (el?.subtitle) texts.push(el.subtitle);
+      if (el?.title) texts.push(el.title); if (el?.subtitle) texts.push(el.subtitle);
       if (el?.default_action?.url) urls.push(el.default_action.url);
       if (el?.image_url) extraImages.push({ type: 'image', payload: { url: el.image_url } });
     }
   }
-  return {
-    extraText: [...new Set(texts.map(x => String(x || '').trim()).filter(Boolean))].join('\n'),
-    extraImages: extraImages.slice(0, 2),
-    urls: [...new Set(urls.filter(Boolean))],
-    postIds: [...new Set(postIds.filter(Boolean))]
-  };
+  return { extraText: [...new Set(texts.map(x => String(x || '').trim()).filter(Boolean))].join('\n'), extraImages: extraImages.slice(0, 2), urls: [...new Set(urls.filter(Boolean))], postIds: [...new Set(postIds.filter(Boolean))] };
 }
 
-// -----------------------------------------------------------------------------
-// Initialize Core
-// -----------------------------------------------------------------------------
 const sharedConfig = {
-  ADMIN_SECRET, REQUIRE_ADMIN_SECRET, GITHUB_TOKEN, GITHUB_REPO, GITHUB_BRANCH, CATALOG_FILE,
-  CATALOG_SYNC_MODE, CATALOG_REFRESH_INTERVAL_MS, LOCAL_CATALOG_PATH, LOCAL_CATALOG_BACKUP_PATH,
-  PAGE_ACCESS_TOKEN, GRAPH_API_VERSION, HELPLINE, WHATSAPP_NUMBER, TEXT_MODEL, VOICE_MODEL,
-  TWO_STAGE_AI, STT_PROVIDER, REPLY_DELAY_MS, HISTORY_LIMIT, MEMORY_RETENTION_DAYS,
-  SALES_QUESTIONS_ENABLED, SUGGESTIONS_ENABLED, ADMIN_PSIDS, ADMIN_CHAT_PASSCODE, ONE_OFF_PAUSE_MS,
-  VEHICLE_FITMENT_DATA, chatControlStats, loginAttempts, followupTimers,
-  MAX_PRODUCTS_TO_AI, MAX_FAQS_TO_AI, FOLLOWUP_DELAY_MS, QUICK_FOLLOWUP_DELAY_MS, SECOND_FOLLOWUP_DELAY_MS,
-  IMPOTECH_WEBSITE_URL, FOLLOWUP_MESSAGE,
-  ADMIN_ECHO_METADATA, AUTO_TAKEOVER_ON_ADMIN_REPLY, HUMAN_REPLY_PAUSE_MS, HUMAN_ECHO_IGNORE_RE
+  ADMIN_SECRET, REQUIRE_ADMIN_SECRET, GITHUB_TOKEN, GITHUB_REPO, GITHUB_BRANCH, CATALOG_FILE, CATALOG_SYNC_MODE, CATALOG_REFRESH_INTERVAL_MS,
+  LOCAL_CATALOG_PATH, LOCAL_CATALOG_BACKUP_PATH, PAGE_ACCESS_TOKEN, GRAPH_API_VERSION, HELPLINE, WHATSAPP_NUMBER, TEXT_MODEL, VOICE_MODEL,
+  TWO_STAGE_AI, STT_PROVIDER, REPLY_DELAY_MS, HISTORY_LIMIT, MEMORY_RETENTION_DAYS, SALES_QUESTIONS_ENABLED, SUGGESTIONS_ENABLED,
+  ADMIN_PSIDS, ADMIN_CHAT_PASSCODE, ONE_OFF_PAUSE_MS, VEHICLE_FITMENT_DATA, chatControlStats, loginAttempts, followupTimers,
+  MAX_PRODUCTS_TO_AI, MAX_FAQS_TO_AI, FOLLOWUP_DELAY_MS, MEDIA_RETURN_FOLLOWUP_MS, QUICK_FOLLOWUP_DELAY_MS, SECOND_FOLLOWUP_DELAY_MS,
+  IMPOTECH_WEBSITE_URL, FOLLOWUP_MESSAGE, ADMIN_ECHO_METADATA, AUTO_TAKEOVER_ON_ADMIN_REPLY, HUMAN_REPLY_PAUSE_MS, HUMAN_ECHO_IGNORE_RE
 };
 
 core = initBotCore({
   config: sharedConfig,
-  getDb: () => db,
-  getProducts: () => products,
-  getFaqs: () => faqs,
-  getCatalogExtras: () => catalogExtras,
-  getCatalogMeta: () => catalogMeta,
-  saveStorage,
-  getPersistChain: () => persistChain,
-  ensureCustomer,
-  getCustomerMemory,
-  addUniqueMemoryItem,
-  isFreshTimestamp,
-  getHistory,
-  getRecentConversationText,
-  getTakeoverState,
-  setTakeoverState,
-  sendFacebookMessage,
-  askHandoverConsent,
-  isSelfLearningEnabled,
+  getDb: () => db, getProducts: () => products, getFaqs: () => faqs, getCatalogExtras: () => catalogExtras, getCatalogMeta: () => catalogMeta,
+  saveStorage, getPersistChain: () => persistChain, ensureCustomer, getCustomerMemory, addUniqueMemoryItem, isFreshTimestamp,
+  getHistory, getRecentConversationText, getTakeoverState, setTakeoverState, sendFacebookMessage, askHandoverConsent, isSelfLearningEnabled,
   hasBotSentMid: mid => botSentMids.has(String(mid)),
   recordAdminEcho: (customerId, echoText, mid) => {
-    const id = String(customerId || '');
-    if (!id || !echoText) return;
+    const id = String(customerId || ''); if (!id || !echoText) return;
     if (mid && db.messages.some(m => m.messageId === mid)) return;
     const now = new Date().toISOString();
     appendHistory(id, 'assistant', echoText);
     addStoredMessage({ id: 'msg_adm_' + crypto.randomUUID(), senderId: id, sender: 'admin', text: echoText, timestamp: now, messageId: mid || null });
-    const c = ensureCustomer(id);
-    c.lastActive = now;
-    c.lastMessageText = echoText.slice(0, 200);
+    const c = ensureCustomer(id); c.lastActive = now; c.lastMessageText = echoText.slice(0, 200);
     if (echoText !== '[Admin Media]') core.learnFromAdminReply(id, echoText);
     saveStorage();
   }
 });
 
-// -----------------------------------------------------------------------------
-// OpenRouter, Vision & AI Response
-// -----------------------------------------------------------------------------
 const COMPARISON_RE = /তুলনা|compare|কোনটা\s*ভালো|কোনটি\s*ভালো|কোনটা\s*নিব|অন্য\s*(?:কোন|কি|কী)|আর\s*(?:কি|কী)|কী\s*কী\s*(?:পণ্য|আইটেম|লাইট)|কি\s*কি\s*(?:পণ্য|আইটেম|লাইট)|সব\s*(?:পণ্য|আইটেম|লাইট)|পণ্যের\s*তালিকা|product\s*list|all\s*products|options|অপশন|বিকল্প/i;
 
 async function callOpenRouter(messages, model = TEXT_MODEL, options = {}) {
   return aiHelper.callOpenRouterResilient({
     apiKey: OPENROUTER_API_KEY, url: OPENROUTER_URL, model, fallbackModel: FALLBACK_TEXT_MODEL,
     messages, maxTokens: options.maxTokens || MAX_OUTPUT_TOKENS, temperature: options.temperature ?? 0.1,
-    timeoutMs: 25000, maxAttachmentBytes: MAX_ATTACHMENT_BYTES,
-    reasoning: options.reasoning || null, omitReasoning: Boolean(options.omitReasoning),
-    allowTruncated: Boolean(options.allowTruncated), noFallback: Boolean(options.noFallback), trimToSentence
+    timeoutMs: 25000, maxAttachmentBytes: MAX_ATTACHMENT_BYTES, reasoning: options.reasoning || null,
+    omitReasoning: Boolean(options.omitReasoning), allowTruncated: Boolean(options.allowTruncated), noFallback: Boolean(options.noFallback), trimToSentence
   });
 }
 
 function buildLivePricingPromptBlock() {
-  const deliv = catalogExtras?.delivery || {};
-  const insideFee = Number(deliv.insideGazipur ?? 50);
-  const outsideFee = Number(deliv.outsideGazipur ?? 100);
+  const deliv = catalogExtras?.delivery || {}, insideFee = Number(deliv.insideGazipur ?? 50), outsideFee = Number(deliv.outsideGazipur ?? 100);
   const lines = products.map(p => {
-    const price = p.price ?? 'অজানা';
-    const free = core.isFreeDeliveryProduct(p);
-    const fit = isProductUniversalFitment(p, faqs);
-    const num = Number(price);
+    const price = p.price ?? 'অজানা', free = core.isFreeDeliveryProduct(p), fit = isProductUniversalFitment(p, faqs), num = Number(price);
     const stockTag = String(p.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK' ? 'স্টক শেষ' : 'ইন স্টক';
     const fitTag = fit.universal ? ('ইউনিভার্সাল (' + (fit.voltageRange || '12V DC') + ')') : 'নন-ইউনিভার্সাল (H4 সকেট প্রয়োজন)';
-    const delivNote = free
-      ? 'সারাদেশে ফ্রি হোম ডেলিভারি (সর্বমোট ' + price + ' টাকা)'
-      : (Number.isFinite(num)
-        ? ('গাজীপুরে ' + insideFee + ' টাকা -> মোট ' + (num + insideFee) + ' টাকা; বাইরে ' + outsideFee + ' টাকা -> মোট ' + (num + outsideFee) + ' টাকা')
-        : ('গাজীপুরে ' + insideFee + ' টাকা; বাইরে ' + outsideFee + ' টাকা'));
+    const delivNote = free ? 'সারাদেশে ফ্রি হোম ডেলিভারি (সর্বমোট ' + price + ' টাকা)' : (Number.isFinite(num) ? ('গাজীপুরে ' + insideFee + ' টাকা -> মোট ' + (num + insideFee) + ' টাকা; বাইরে ' + outsideFee + ' টাকা -> মোট ' + (num + outsideFee) + ' টাকা') : ('গাজীপুরে ' + insideFee + ' টাকা; বাইরে ' + outsideFee + ' টাকা'));
     return '- ' + shortProductName(p) + ' [ID: ' + p.id + '] (' + stockTag + ', ' + fitTag + '): ' + price + ' টাকা | ডেলিভারি: ' + delivNote;
   });
-  return [
-    'LIVE ক্যাটালগ দাম, ফিটিং টাইপ ও ডেলিভারি নীতিমালা (সর্বদা এখান থেকেই তথ্য দিন):',
-    ...lines,
-    '- ডেলিভারি চার্জ (ফ্রি ডেলিভারি না থাকলে): গাজীপুরের ভেতরে ' + insideFee + ' টাকা (' + (deliv.timeInside || '১-২ কার্যদিবস') + '), গাজীপুরের বাইরে ' + outsideFee + ' টাকা (' + (deliv.timeOutside || '২-৩ কার্যদিবস') + ')।',
-    '- সব পণ্য ক্যাশ অন ডেলিভারি (অগ্রিম লাগে না, হাতে পেয়ে ১২V-এ টেস্ট করে টাকা দেওয়া যায়)।'
-  ].join('\n');
+  return ['LIVE ক্যাটালগ দাম, ফিটিং টাইপ ও ডেলিভারি নীতিমালা (সর্বদা এখান থেকেই তথ্য দিন):', ...lines, '- ডেলিভারি চার্জ (ফ্রি ডেলিভারি না থাকলে): গাজীপুরের ভেতরে ' + insideFee + ' টাকা (' + (deliv.timeInside || '১-২ কার্যদিবস') + '), গাজীপুরের বাইরে ' + outsideFee + ' টাকা (' + (deliv.timeOutside || '২-৩ কার্যদিবস') + ')।', '- সব পণ্য ক্যাশ অন ডেলিভারি (অগ্রিম লাগে না, হাতে পেয়ে ১২V-এ টেস্ট করে টাকা দেওয়া যায়)।'].join('\n');
 }
 
 function buildSystemPrompt(relevantProducts, relevantFaqs, history, memoryContext, topicContext, query = '', topic = null, tone = null) {
   const deliv = catalogExtras?.delivery || {};
   const productContext = relevantProducts.length
     ? relevantProducts.map((p, i) => {
-        const fit = isProductUniversalFitment(p, faqs);
+        const fit = isProductUniversalFitment(p, faqs), imgs = core.getProductMediaUrls(p, 'images').slice(0, 2), vids = core.getProductMediaUrls(p, 'videos').slice(0, 2);
         return [
-          '[পণ্য ' + (i + 1) + ']', 'ID: ' + (p.id || 'N/A'), 'নাম: ' + (p.name || 'N/A'),
-          'মূল্য: ' + (p.price ?? 'ক্যাটালগে নেই') + ' টাকা',
+          '[পণ্য ' + (i + 1) + ']', 'ID: ' + (p.id || 'N/A'), 'নাম: ' + (p.name || 'N/A'), 'মূল্য: ' + (p.price ?? 'ক্যাটালগে নেই') + ' টাকা',
           'ফ্রি ডেলিভারি: ' + (core.isFreeDeliveryProduct(p) ? 'হ্যাঁ (ফ্রি হোম ডেলিভারি)' : 'না (গাজীপুরে ' + Number(deliv.insideGazipur ?? 50) + ' টাকা, বাইরে ' + Number(deliv.outsideGazipur ?? 100) + ' টাকা)'),
           'ফিটিং ধরন: ' + (fit.universal ? ('ইউনিভার্সাল — সব বাইক, গাড়ি, ভ্যান, অটোতে ১২V ডিসি লাইনে ফিট হয় (' + (fit.voltageRange || '12V DC') + ')') : 'নন-ইউনিভার্সাল — নির্দিষ্ট H4/HS1 সকেট, ৩৭-৪৭ মিমি জায়গা ও DC লাইন প্রয়োজন'),
           'স্টক: ' + (p.stockStatus || (p.inStock === true ? 'IN_STOCK' : 'তথ্য নেই')),
+          imgs.length ? ('ছবি লিংক: ' + imgs.join(', ')) : '', vids.length ? ('ভিডিও লিংক: ' + vids.join(', ')) : '',
           'বিবরণ: ' + (p.shortDescription || p.description || 'N/A'), 'বৈশিষ্ট্য: ' + (Array.isArray(p.features) ? p.features.join(', ') : 'N/A')
-        ].join('\n');
+        ].filter(Boolean).join('\n');
       }).join('\n\n')
     : 'LIVE catalog choices দেখে সঠিক পণ্যটি বেছে নিন।';
-  const faqContext = relevantFaqs.length
-    ? relevantFaqs.map((f, i) => '[FAQ ' + (i + 1) + '] ' + (f.question || f.q || '') + '\n' + String(f.answer || '').replace(/https?:\/\/(?:www\.)?impotech\.shop[^\s]*/gi, 'এই ইনবক্সে ঠিকানা ও মোবাইল নম্বর পাঠিয়ে')).join('\n\n')
-    : 'প্রাসঙ্গিক FAQ নেই।';
-  const compactHistory = history.slice(-10);
-  const historyContext = compactHistory.length ? compactHistory.map(x => (x.role === 'assistant' ? 'বট/প্রতিনিধি' : 'গ্রাহক') + ': ' + x.text).join('\n') : 'পূর্ববর্তী কথোপকথন নেই।';
+  const faqContext = relevantFaqs.length ? relevantFaqs.map((f, i) => '[FAQ ' + (i + 1) + '] ' + (f.question || f.q || '') + '\n' + String(f.answer || '').replace(/https?:\/\/(?:www\.)?impotech\.shop[^\s]*/gi, 'এই ইনবক্সে ঠিকানা ও মোবাইল নম্বর পাঠিয়ে')).join('\n\n') : 'প্রাসঙ্গিক FAQ নেই।';
+  const compactHistory = history.slice(-10), historyContext = compactHistory.length ? compactHistory.map(x => (x.role === 'assistant' ? 'বট/প্রতিনিধি' : 'গ্রাহক') + ': ' + x.text).join('\n') : 'পূর্ববর্তী কথোপকথন নেই।';
   const facts = relevantProducts.length ? '\n\nস্পেসিফিকেশন:\n' + relevantProducts.map(p => '[' + p.name + ']\n' + productFacts(p)).join('\n\n') : '';
-
-  const ex = core.selectRelevantLearnedExamples(query, topic, tone, 5);
-  const adminSamples = core.getAdminStyleSamples(3);
+  const ex = core.selectRelevantLearnedExamples(query, topic, tone, 5), adminSamples = core.getAdminStyleSamples(3);
   const learnedLines = ex.map(e => 'প্রশ্ন: ' + e.question + '\nউত্তর' + (e.source === 'admin_reply' ? ' (অ্যাডমিন স্টাইল)' : '') + ': ' + e.answer);
-  const styleLines = adminSamples
-    .filter(s => !ex.some(e => e.id === s.id))
-    .map(s => 'গ্রাহক: ' + s.question + '\nঅ্যাডমিনের উত্তর: ' + s.answer);
+  const styleLines = adminSamples.filter(s => !ex.some(e => e.id === s.id)).map(s => 'গ্রাহক: ' + s.question + '\nঅ্যাডমিনের উত্তর: ' + s.answer);
   const learned = learnedLines.length ? '\n\nঅভিজ্ঞতা ও পূর্বের শেখা সঠিক উত্তর (একই পণ্য ও টোন অনুসরণ করুন):\n' + learnedLines.join('\n\n') : '';
   const styleBlock = styleLines.length ? '\n\nঅ্যাডমিনের কথা বলার ধরন (এভাবেই মার্জিত ও আন্তরিকভাবে উত্তর দিন):\n' + styleLines.join('\n\n') : '';
-
-  const extraInstr = aiHelper.getCustomBotInstructions();
-  const inboxSalesRules = SALES_AND_QUALITY_RULES.replace(/ওয়েবসাইটে/g, 'ইনবক্সে সম্পূর্ণ ঠিকানা ও মোবাইল নম্বর দিয়ে');
-
-  const toneHint = tone
-    ? ('গ্রাহকের ভাষা ও টোন: ' + (tone.script === 'english' ? 'ইংরেজি (উত্তরও সহজ ও ভদ্র ইংরেজিতে দিন)' : tone.script === 'banglish' ? 'বাংলিশ (সহজ বাংলা/বাংলিশে মিলিয়ে উত্তর দিন)' : 'বাংলা')
-      + ' | স্টাইল: ' + (tone.register === 'formal_sir' ? 'সম্মানসূচক স্যার/আপনি টোন' : tone.register === 'short_direct' ? 'সংক্ষিপ্ত ও পয়েন্ট-টু-পয়েন্ট ২-৩ লাইন' : tone.register === 'frustrated' ? 'শান্ত ও সহানুভূতিশীল' : 'আন্তরিক ভাই/বন্ধুসুলভ'))
-    : '';
+  const extraInstr = aiHelper.getCustomBotInstructions(), inboxSalesRules = SALES_AND_QUALITY_RULES.replace(/ওয়েবসাইটে/g, 'ইনবক্সে সম্পূর্ণ ঠিকানা ও মোবাইল নম্বর দিয়ে');
+  const toneHint = tone ? ('গ্রাহকের ভাষা ও টোন: ' + (tone.script === 'english' ? 'ইংরেজি (উত্তরও সহজ ও ভদ্র ইংরেজিতে দিন)' : tone.script === 'banglish' ? 'বাংলিশ (সহজ বাংলা/বাংলিশে মিলিয়ে উত্তর দিন)' : 'বাংলা') + ' | স্টাইল: ' + (tone.register === 'formal_sir' ? 'সম্মানসূচক স্যার/আপনি টোন' : tone.register === 'short_direct' ? 'সংক্ষিপ্ত ও পয়েন্ট-টু-পয়েন্ট ২-৩ লাইন' : tone.register === 'frustrated' ? 'শান্ত ও সহানুভূতিশীল' : 'আন্তরিক ভাই/বন্ধুসুলভ')) : '';
 
   return [
-    'আপনি ImpoTech BD ফেসবুক পেজের একজন দক্ষ ও মার্জিত বিক্রয়কর্মী।',
-    'হেল্পলাইন: ' + HELPLINE + '; WhatsApp: ' + WHATSAPP_NUMBER + '; ঠিকানা: ভাওয়াল গড়, ভবানীপুর, জয়দেবপুর, গাজীপুর।',
-    toneHint,
-    buildLivePricingPromptBlock(),
+    'আপনি ImpoTech BD ফেসবুক পেজের একজন দক্ষ ও মার্জিত বিক্রয়কর্মী। হেল্পলাইন: ' + HELPLINE + '; WhatsApp: ' + WHATSAPP_NUMBER + '; ঠিকানা: ভাওয়াল গড়, ভবানীপুর, জয়দেবপুর, গাজীপুর।',
+    toneHint, buildLivePricingPromptBlock(),
     'কঠোর নিয়ম:',
-    '১) সাজেশন অপশন সম্পূর্ণ বন্ধ — কঠোর একক-পণ্য ফোকাস: গ্রাহক যে পণ্য নিয়ে কথা বলছেন শুধু সেই পণ্য নিয়েই উত্তর দিন। হেডলাইটের গ্রাহককে (বাইক বা গাড়ি যাই হোক) কখনোই ফগ লাইট বা এঞ্জেল উইংস সাজেস্ট করবেন না—সিলড LED থাকায় H4 না বসলেও নিজের থেকে অন্য কোনো লাইট সাজেস্ট করবেন না।',
-    '২) ক্যাটালগের বাইরের পণ্য ও ছবি সীমা: ক্যাটালগ ও FAQ-এর বাইরের কোনো পণ্য বা তথ্য তৈরি করবেন না। গ্রাহক ক্যাটালগের বাইরের কোনো পণ্যের ছবি বা নাম দিলে অনুমান না করে ভদ্রভাবে জানান যে ওই পণ্যটি বর্তমানে আমাদের শপে বা ক্যাটালগে নেই। কেবল ছবি অস্পষ্ট হলে পরিষ্কার ছবি বা পণ্যের নাম চান। কোনো ওয়েবসাইট লিংক দেবেন না।',
-    '৩) দাম ও ডেলিভারি বলার নিয়ম: দাম বলার সময় অবশ্যই উপরের LIVE ক্যাটালগে থাকা price, freeDelivery (হ্যাঁ হলে ফ্রি ডেলিভারি, না হলে ডেলিভারি চার্জ) ও সর্বমোট টাকা উল্লেখ করুন।',
-    '৪) ক্যাটালগ অনুযায়ী ইউনিভার্সাল vs নন-ইউনিভার্সাল ফিটিং নির্দেশনা:',
-    '- H4 LED মিনি প্রজেক্টর হেডলাইট (নন-ইউনিভার্সাল): গাড়ি/বাইকে H4 বা HS1 ৩-পিন সকেট, হাউজিংয়ে ৩৭-৪৭ মিমি জায়গা ও DC লাইন প্রয়োজন; সঠিক মডেল নাম্বার ও সাল জেনে ফিটমেন্ট যাচাই করুন।',
-    '- ফগ লাইট ও এঞ্জেল উইংস (ইউনিভার্সাল): ক্যাটালগ অনুযায়ী সব বাইক, স্কুটার, ভ্যান, অটো, সিএনজি, কার ও পিকআপে ১২V/২৪V DC-তে ফিট হয়; বক্সের ব্র্যাকেট/নাট-বোল্ট/টেপ ও আলাদা সুইচ ব্যবহারের স্মার্ট কাস্টমাইজেশন বুঝিয়ে বলুন। বাইকের মডেল নাম্বার চাইবেন না।',
-    '- দাম কমানোর অনুরোধ: দাম পূর্ব নির্ধারিত (Fixed), সরাসরি চায়না থেকে ইমপোর্ট করি (লোকাল সোর্স নয়), অন্যরা প্রায় দ্বিগুণ দামে বিক্রি করে।',
+    '১) সাজেশন অপশন সম্পূর্ণ বন্ধ — কঠোর একক-পণ্য ফোকাস: গ্রাহক যে পণ্য নিয়ে কথা বলছেন শুধু সেই পণ্য নিয়েই উত্তর দিন। হেডলাইটের গ্রাহককে কখনোই ফগ লাইট বা এঞ্জেল উইংস সাজেস্ট করবেন না—সিলড LED থাকায় H4 না বসলেও নিজের থেকে অন্য কোনো লাইট সাজেস্ট করবেন না।',
+    '২) ক্যাটালগের বাইরের পণ্য ও ছবি সীমা: ক্যাটালগ ও FAQ-এর বাইরের কোনো পণ্য বা তথ্য তৈরি করবেন না। ক্যাটালগের বাইরের পণ্য চাইলে ভদ্রভাবে জানান যে সেটি আমাদের শপে নেই। ছবি অস্পষ্ট হলে পরিষ্কার ছবি বা পণ্যের নাম চান। কোনো ওয়েবসাইট লিংক দেবেন না। গ্রাহক ছবি বা ভিডিও চাইলে LIVE catalog-এর media.images / media.videos থেকে হুবহু লিংক দিন।',
+    '৩) দাম ও ডেলিভারি: LIVE ক্যাটালগের price, freeDelivery ও সর্বমোট টাকা উল্লেখ করুন।',
+    '৪) ফিটিং নির্দেশনা: H4 হেডলাইট (নন-ইউনিভার্সাল: H4/HS1 ৩-পিন সকেট, ৩৭-৪৭ মিমি জায়গা ও DC লাইন প্রয়োজন; মডেল ও সাল জানুন)। ফগ লাইট ও এঞ্জেল উইংস (ইউনিভার্সাল: ১২V/২৪V DC সব বাইক, গাড়ি, ভ্যান, অটোতে ফিট; ব্র্যাকেট/টেপ ও আলাদা সুইচ ব্যবহারের সুবিধা জানান; বাইকের মডেল চাইবেন না)। দাম কমানোর অনুরোধে Fixed ও সরাসরি ইমপোর্টের কথা জানান।',
     '৫) ভাষা ও দৈর্ঘ্য: গ্রাহকের টোন অনুযায়ী সর্বোচ্চ ৪-৫ ছোট লাইনে মার্জিতভাবে উত্তর দিন। অযথা ' + HANDOVER_MARKER + ' লিখবেন না।',
-    '',
-    'বর্তমান আলোচ্য বিষয়:\n' + topicContext,
-    'গ্রাহক মেমোরি:\n' + memoryContext,
-    'প্রাসঙ্গিক পণ্য:\n' + productContext,
-    'FAQ:\n' + faqContext,
-    'কথোপকথন:\n' + historyContext + facts,
+    '', 'বর্তমান আলোচ্য বিষয়:\n' + topicContext, 'গ্রাহক মেমোরি:\n' + memoryContext, 'প্রাসঙ্গিক পণ্য:\n' + productContext, 'FAQ:\n' + faqContext, 'কথোপকথন:\n' + historyContext + facts,
     inboxSalesRules + learned + styleBlock + (extraInstr ? ('\n\nঅতিরিক্ত নির্দেশনা:\n' + extraInstr) : '')
   ].filter(Boolean).join('\n');
 }
 
 function buildVerifiedVisionPriceReply(product, baseReply = '', customerText = '') {
   if (!product) return baseReply;
-  const livePriceBlock = getPriceReply(product);
-  if (!livePriceBlock) return baseReply;
+  const livePriceBlock = getPriceReply(product); if (!livePriceBlock) return baseReply;
   const cleanBase = String(baseReply || '').trim();
-  const askedPrice = isPriceQuestion(customerText) || !cleanBase || /দাম|মূল্য|price|cost/i.test(customerText);
-  const priceEn = bnToEnDigits(String(product.price || '')).trim();
-  const replyNums = bnToEnDigits(cleanBase).replace(/,/g, '');
-  const hasExactPrice = Boolean(priceEn && replyNums.includes(priceEn));
-  const freeNow = core.isFreeDeliveryProduct(product);
+  if (!cleanBase) return livePriceBlock;
+  const priceEn = bnToEnDigits(String(product.price || '')).trim(), replyNums = bnToEnDigits(cleanBase).replace(/,/g, '');
+  const hasExactPrice = Boolean(priceEn && replyNums.includes(priceEn)), freeNow = core.isFreeDeliveryProduct(product);
   const mentionsFree = /(?:ফ্রি|ফ্রী)\s*(?:হোম\s*)?ডেলিভারি|free\s*(?:home\s*)?delivery/i.test(cleanBase);
   const deliveryMismatch = (mentionsFree && !freeNow) || (!mentionsFree && freeNow && /ডেলিভারি|delivery/i.test(cleanBase));
-
-  if (!askedPrice && hasExactPrice && !deliveryMismatch) return cleanBase;
+  const wrongMoney = [...replyNums.matchAll(/(\d{2,6})\s*(?:টাকা|tk|taka|bdt|৳)/gi)].some(m => {
+    const v = Number(m[1]), p = Number(product.price), inFee = Number(catalogExtras?.delivery?.insideGazipur ?? 50), outFee = Number(catalogExtras?.delivery?.outsideGazipur ?? 100);
+    return ![p, inFee, outFee, p + inFee, p + outFee].includes(v);
+  });
+  if (hasExactPrice && !deliveryMismatch && !wrongMoney) return cleanBase;
+  if (!deliveryMismatch && !wrongMoney && !/টাকা|ডেলিভারি|price|delivery/i.test(cleanBase)) return cleanBase + '\n' + livePriceBlock;
   const firstSentence = cleanBase.split('\n').find(l => l.trim() && !/টাকা|ডেলিভারি|সর্বমোট|price|delivery/i.test(l)) || '';
-  if (firstSentence && firstSentence.length <= 140 && !hasExactPrice) {
-    return firstSentence + '\n' + livePriceBlock;
-  }
-  return livePriceBlock;
+  return (firstSentence && firstSentence.length <= 160) ? (firstSentence + '\n' + livePriceBlock) : livePriceBlock;
 }
 
 async function generateAIResponse(customerText, attachments = [], senderId, incomingMessageId = null, tone = null) {
@@ -867,122 +709,71 @@ async function generateAIResponse(customerText, attachments = [], senderId, inco
   let memory = buildCustomerMemoryContext(senderId);
   if (hasImages) memory = memory.replace(/^বর্তমান আলোচনার পণ্য:.*(?:\n|$)/gm, '').replace(/^বর্তমান আলোচনার ক্যাটাগরি:.*(?:\n|$)/gm, '').trim();
   const context = getRecentConversationText(senderId, query);
-
   const relevantProducts = hasImages ? [] : (topic.product && !isComparing ? [topic.product] : topic.categoryProducts.length ? topic.categoryProducts.slice(0, 12) : core.findRelevantProducts(query));
   if (!hasImages && !relevantProducts.length && !topic.product) relevantProducts.push(...core.findRelevantProducts(context));
   let relevantFaqs = core.findRelevantFaqs(query, topic);
   if (!relevantFaqs.length && !hasImages) relevantFaqs = core.findRelevantFaqs(context, topic);
 
   const promptHistory = hasImages ? history.filter(item => item.role !== 'assistant' || !products.some(p => { const n = normalizeText(p.name || ''); return n.length >= 5 && normalizeText(item.text).includes(n); })) : history;
-  const topicContext = hasImages
-    ? 'সর্বশেষ মেসেজে নতুন ছবি এসেছে। শুধুমাত্র ছবিটি দেখেই LIVE catalog থেকে পণ্য শনাক্ত করুন (না মিললে productId: null দিন এবং imageMatchStatus: "NOT_IN_CATALOG" বা "UNCLEAR" দিন)।'
-    : topic.product ? ('বর্তমান আলোচ্য পণ্য (লকড): ' + topic.product.name + ' (ID: ' + topic.product.id + ') — শুধু এই পণ্য নিয়েই কথা বলুন।')
-    : topic.category ? ('বর্তমান আলোচ্য ক্যাটাগরি: ' + getCategoryLabel(topic.category)) : 'নির্দিষ্ট কোনো পণ্য এখনো শনাক্ত হয়নি।';
+  const topicContext = hasImages ? 'সর্বশেষ মেসেজে নতুন ছবি এসেছে। শুধুমাত্র ছবিটি দেখেই LIVE catalog থেকে পণ্য শনাক্ত করুন (না মিললে productId: null এবং imageMatchStatus: "NOT_IN_CATALOG" বা "UNCLEAR" দিন)।' : topic.product ? ('বর্তমান আলোচ্য পণ্য (লকড): ' + topic.product.name + ' (ID: ' + topic.product.id + ') — শুধু এই পণ্য নিয়েই কথা বলুন।') : topic.category ? ('বর্তমান আলোচ্য ক্যাটাগরি: ' + getCategoryLabel(topic.category)) : 'নির্দিষ্ট কোনো পণ্য এখনো শনাক্ত হয়নি।';
 
-  const lockedProd = (!hasImages && !isComparing) ? topic.product : null;
-  const lockedCat = (!hasImages && !isComparing) ? topic.category : null;
-  const catalogChoicesText = JSON.stringify(aiHelper.buildCatalogChoicesForAI(products, lockedProd, lockedCat, {
-    delivery: catalogExtras?.delivery || {},
-    isFreeDelivery: core.isFreeDeliveryProduct,
-    isUniversal: p => isProductUniversalFitment(p, faqs)
-  }));
-
+  const lockedProd = (!hasImages && !isComparing) ? topic.product : null, lockedCat = (!hasImages && !isComparing) ? topic.category : null;
+  const catalogChoicesText = JSON.stringify(aiHelper.buildCatalogChoicesForAI(products, lockedProd, lockedCat, { delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct, isUniversal: p => isProductUniversalFitment(p, faqs) }));
   const systemBase = buildSystemPrompt(relevantProducts, relevantFaqs, promptHistory, memory, topicContext, query, topic, tone);
   const outputContract = '\n\nআউটপুট শুধু একটি বৈধ JSON object দিন (Markdown নয়): {"reply": "...", "productId": "<ID বা null>", "imageDescription": "...", "imageMatchStatus": "MATCHED | NOT_IN_CATALOG | UNCLEAR", "confidence": 0.9}\nLIVE catalog choices: ' + catalogChoicesText;
   const prior = promptHistory.slice(-8).map(x => ({ role: x.role === 'assistant' ? 'assistant' : 'user', content: x.text }));
-  const visionGuide = [
-    'বর্তমান গ্রাহক বার্তা: ' + query,
-    'ছবি বিশ্লেষণের কঠোর নির্দেশনা:',
-    '১) ছবিতে Facebook বিজ্ঞাপন বা স্ক্রিনশট থাকলে তার ভেতরের আসল পণ্যের ছবি ও লেখা ভালোভাবে দেখুন।',
-    '২) ক্যাটালগ পার্থক্য: H4 LED মিনি প্রজেক্টর = ১টি H4 ৩-পিন সকেটওয়ালা বাল্ব (সামনে গোল প্রজেক্টর লেন্স, পেছনে ফ্যান); ৫ লেন্স ফগ লাইট = ৫টি গোল লেন্সের বার; ১২ লেন্স ফগ লাইট = ১২টি লেন্সের বড় বার; এঞ্জেল উইংস = ১ জোড়া ছোট ডানার মতো সাইড লাইট।',
-    '৩) শুধুমাত্র ছবির পণ্যটি LIVE catalog choices-এর কোনো পণ্যের সাথে স্পষ্টভাবে মিললে (confidence >= 0.7) imageMatchStatus: "MATCHED" ও সঠিক productId দিন এবং ওই পণ্যের LIVE price ও freeDelivery অনুযায়ী দাম বলুন।',
-    '৪) যদি ছবিতে এমন কোনো প্রোডাক্ট স্পষ্টভাবে দেখা যায় যা আমাদের ক্যাটালগে নেই (যেমন হর্ন, হেলমেট, ইন্ডিকেটর, H7 বাল্ব, ব্রেক লাইট, অন্য ব্র্যান্ডের আইটেম ইত্যাদি), তবে productId: null, imageMatchStatus: "NOT_IN_CATALOG", confidence: 0 দিন এবং ভদ্রভাবে জানান যে ছবিতে থাকা পণ্যটি ([কী পণ্য তা উল্লেখ করে]) বর্তমানে আমাদের শপে বা ক্যাটালগে নেই। অন্য কোনো পণ্য সাজেস্ট করবেন না।',
-    '৫) যদি ছবিটি খুব ঝাপসা, অন্ধকার বা অস্পষ্ট হয় (চেনা যাচ্ছে না), তবে productId: null, imageMatchStatus: "UNCLEAR", confidence: 0 দিন এবং ভদ্রভাবে প্রোডাক্টের পরিষ্কার একটি ছবি বা নাম চান।'
-  ].join('\n');
-  const userContent = hasImages ? [{ type: 'text', text: visionGuide }, ...imageParts] : query;
+  const visionGuide = ['বর্তমান গ্রাহক বার্তা: ' + query, 'ছবি বিশ্লেষণের নির্দেশনা:', '১) Facebook বিজ্ঞাপন/স্ক্রিনশট হলে ভেতরের পণ্যের ছবি ও লেখা ভালোভাবে দেখুন।', '২) ক্যাটালগ: H4 LED মিনি প্রজেক্টর = ১টি H4 ৩-পিন সকেটওয়ালা প্রজেক্টর বাল্ব; ৫ লেন্স ফগ লাইট = ৫টি গোল লেন্সের বার; ১২ লেন্স ফগ লাইট = ১২টি লেন্সের বড় বার; এঞ্জেল উইংস = ১ জোড়া ডানার মতো সাইড লাইট।', '৩) স্পষ্ট মিললে imageMatchStatus: "MATCHED" ও সঠিক productId দিন এবং LIVE price ও freeDelivery অনুযায়ী দাম বলুন।', '৪) ক্যাটালগে না থাকা পণ্য হলে (হর্ন, হেলমেট, ইন্ডিকেটর, H7 বাল্ব ইত্যাদি) productId: null, imageMatchStatus: "NOT_IN_CATALOG" দিন এবং ভদ্রভাবে জানান এটি শপে নেই (অন্য পণ্য সাজেস্ট করবেন না)।', '৫) খুব ঝাপসা বা অস্পষ্ট হলে productId: null, imageMatchStatus: "UNCLEAR" দিন এবং পরিষ্কার ছবি বা নাম চান।'].join('\n');
 
-  const raw = await callOpenRouter(
-    [{ role: 'system', content: systemBase + outputContract }, ...prior, { role: 'user', content: userContent }],
-    hasImages ? VISION_MODEL : TEXT_MODEL,
-    { maxTokens: MAX_OUTPUT_TOKENS, temperature: 0.1 }
-  );
-  let parsed = extractStructuredObject(raw) || salvageStructuredFields(raw);
-  let replyValue = parsed?.reply;
+  const raw = await callOpenRouter([{ role: 'system', content: systemBase + outputContract }, ...prior, { role: 'user', content: hasImages ? [{ type: 'text', text: visionGuide }, ...imageParts] : query }], hasImages ? VISION_MODEL : TEXT_MODEL, { maxTokens: MAX_OUTPUT_TOKENS, temperature: 0.1 });
+  let parsed = extractStructuredObject(raw) || salvageStructuredFields(raw), replyValue = parsed?.reply;
   if (typeof replyValue === 'string') { const nested = extractStructuredObject(replyValue); if (nested && typeof nested.reply === 'string') replyValue = nested.reply; }
   let reply = stripMessengerMarkdown(String(replyValue || raw).trim());
-  if (/^\s*\{\s*["'](?:reply|productId|imageDescription|imageMatchStatus)["']\s*:/i.test(reply)) {
-    const rec = salvageStructuredFields(reply);
-    reply = rec?.reply ? stripMessengerMarkdown(String(rec.reply).trim()) : '';
-  }
+  if (/^\s*\{\s*["'](?:reply|productId|imageDescription|imageMatchStatus)["']\s*:/i.test(reply)) { const rec = salvageStructuredFields(reply); reply = rec?.reply ? stripMessengerMarkdown(String(rec.reply).trim()) : ''; }
 
-  const imageDescription = String(parsed?.imageDescription || '').trim().slice(0, 500);
-  const imageMatchStatus = String(parsed?.imageMatchStatus || '').toUpperCase().trim();
-  const rawPid = parsed?.productId;
+  const imageDescription = String(parsed?.imageDescription || '').trim().slice(0, 500), imageMatchStatus = String(parsed?.imageMatchStatus || '').toUpperCase().trim(), rawPid = parsed?.productId;
   const explicitNullProduct = parsed && (rawPid === null || rawPid === '' || String(rawPid).toLowerCase() === 'null');
   const parsedConfidence = parsed?.confidence !== undefined && parsed?.confidence !== null ? Number(parsed.confidence) : null;
-  const lowConfidence = Number.isFinite(parsedConfidence) && parsedConfidence < 0.7;
-  const selectedId = explicitNullProduct ? '' : String(rawPid || '');
-  let selectedProduct = selectedId ? products.find(p => String(p.id) === selectedId) : null;
+  const lowConfidence = Number.isFinite(parsedConfidence) && parsedConfidence < 0.5;
+  let selectedProduct = (!explicitNullProduct && rawPid) ? products.find(p => String(p.id) === String(rawPid)) : null;
   const previousActive = core.findActiveProduct(senderId);
 
-  if (hasImages && (explicitNullProduct || lowConfidence || imageMatchStatus === 'NOT_IN_CATALOG' || imageMatchStatus === 'UNCLEAR')) {
-    selectedProduct = null;
-  } else if (hasImages && !selectedProduct && !parsed) {
+  if (hasImages && (explicitNullProduct || lowConfidence || imageMatchStatus === 'NOT_IN_CATALOG' || imageMatchStatus === 'UNCLEAR')) selectedProduct = null;
+  else if (hasImages && !selectedProduct && !parsed) {
     const mentioned = core.findExactProduct(reply, false);
     if (mentioned && (!previousActive || String(mentioned.id) !== String(previousActive.id))) selectedProduct = mentioned;
-    if (!selectedProduct) {
-      const visionHint = (imageDescription + ' ' + reply).trim();
-      const visionMatches = core.findRelevantProducts(visionHint);
-      if (visionMatches.length === 1) selectedProduct = visionMatches[0];
-    }
+    if (!selectedProduct) { const vm = core.findRelevantProducts((imageDescription + ' ' + reply).trim()); if (vm.length === 1) selectedProduct = vm[0]; }
   }
 
   if (selectedProduct) {
     if (hasImages || !previousActive) core.rememberActiveProduct(senderId, selectedProduct);
     if (hasImages) reply = buildVerifiedVisionPriceReply(selectedProduct, reply, customerText);
   } else if (!hasImages) {
-    const exact = core.findExactProduct(query);
-    if (exact) core.rememberActiveProduct(senderId, exact);
+    const exact = core.findExactProduct(query); if (exact) core.rememberActiveProduct(senderId, exact);
   } else {
-    core.clearActiveProduct(senderId);
-    const c = ensureCustomer(senderId); delete c.activeCategory; delete c.activeCategoryUpdatedAt; saveStorage();
+    core.clearActiveProduct(senderId); const c = ensureCustomer(senderId); delete c.activeCategory; delete c.activeCategoryUpdatedAt; saveStorage();
     const mentionsCatalogName = products.some(p => { const n = normalizeText(p.name || ''); return n.length >= 5 && normalizeText(reply).includes(n); });
-    if (imageMatchStatus === 'NOT_IN_CATALOG') {
-      if (!reply || mentionsCatalogName) {
-        reply = buildOutOfCatalogTextReply(imageDescription || '', tone);
-      }
-    } else if (!reply || mentionsCatalogName) {
-      reply = 'দুঃখিত ভাই, আপনার পাঠানো ছবিটি স্পষ্ট বোঝা যাচ্ছে না বা আমাদের ক্যাটালগের কোনো পণ্যের সাথে মিলছে না। অনুগ্রহ করে পণ্যের নাম লিখুন অথবা প্রোডাক্টের পরিষ্কার একটি ছবি পাঠান 😊';
-    }
+    if (imageMatchStatus === 'NOT_IN_CATALOG') { if (!reply || mentionsCatalogName) reply = buildOutOfCatalogTextReply(imageDescription || '', tone); }
+    else if (!reply || mentionsCatalogName) reply = 'দুঃখিত ভাই, আপনার পাঠানো ছবিটি স্পষ্ট বোঝা যাচ্ছে না বা আমাদের ক্যাটালগের কোনো পণ্যের সাথে মিলছে না। অনুগ্রহ করে পণ্যের নাম লিখুন অথবা প্রোডাক্টের পরিষ্কার একটি ছবি পাঠান 😊';
   }
 
   if (hasImages) {
     const customer = ensureCustomer(senderId);
     customer.lastImageDescription = imageDescription || (selectedProduct ? ('ক্যাটালগে ' + selectedProduct.name + ' পাওয়া গেছে') : 'ছবি বিশ্লেষণ করা হয়েছে (ক্যাটালগের সাথে মেলেনি)');
-    customer.lastImageProductId = selectedProduct ? String(selectedProduct.id) : 'NONE';
-    customer.lastImageUpdatedAt = new Date().toISOString();
-    const mem = getCustomerMemory(senderId);
-    addUniqueMemoryItem(mem.facts, 'সর্বশেষ ছবির বর্ণনা: ' + customer.lastImageDescription, 15);
+    customer.lastImageProductId = selectedProduct ? String(selectedProduct.id) : 'NONE'; customer.lastImageUpdatedAt = new Date().toISOString();
+    const mem = getCustomerMemory(senderId); addUniqueMemoryItem(mem.facts, 'সর্বশেষ ছবির বর্ণনা: ' + customer.lastImageDescription, 15);
     if (selectedProduct) addUniqueMemoryItem(mem.facts, 'সর্বশেষ ছবিতে শনাক্ত পণ্য: ' + selectedProduct.name + ' (ID: ' + selectedProduct.id + ')', 15);
-    mem.updatedAt = new Date().toISOString(); customer.lastMemoryUpdatedAt = mem.updatedAt;
-    saveStorage();
+    mem.updatedAt = new Date().toISOString(); customer.lastMemoryUpdatedAt = mem.updatedAt; saveStorage();
   }
-  if (!reply && selectedProduct) {
-    reply = getPriceReply(selectedProduct) || ('এটি আমাদের ' + selectedProduct.name + '।');
-  }
+  if (!reply && selectedProduct) reply = getPriceReply(selectedProduct) || ('এটি আমাদের ' + selectedProduct.name + '।');
   return limitToFiveLines(reply);
 }
 
 function guardSingleProductReply(reply, customerText, senderId) {
   try {
-    const keep = core.getCurrentTopic(senderId).product;
-    const keepCat = keep ? getProductCategoryKey(keep) : core.getCurrentTopic(senderId).category;
-    if (!keep && !keepCat) return reply;
-    if (!reply || COMPARISON_RE.test(String(customerText || ''))) return reply;
+    const keep = core.getCurrentTopic(senderId).product, keepCat = keep ? getProductCategoryKey(keep) : core.getCurrentTopic(senderId).category;
+    if ((!keep && !keepCat) || !reply || COMPARISON_RE.test(String(customerText || ''))) return reply;
     const idsOf = p => [p.name, p.id, p.sku, p.model, ...(Array.isArray(p.aliases) ? p.aliases : [])].filter(Boolean).map(normalizeText).filter(x => x.length >= 4);
-    const keepIds = keep ? idsOf(keep) : [];
-    const others = keep ? products.filter(p => String(p.id) !== String(keep.id)).map(idsOf) : [];
-
+    const keepIds = keep ? idsOf(keep) : [], others = keep ? products.filter(p => String(p.id) !== String(keep.id)).map(idsOf) : [];
     const kept = String(reply).split('\n').filter(line => {
       const n = ' ' + normalizeText(line) + ' ';
       if (keep && others.some(ids => ids.some(x => n.includes(' ' + x + ' '))) && !keepIds.some(x => n.includes(' ' + x + ' '))) return false;
@@ -993,73 +784,44 @@ function guardSingleProductReply(reply, customerText, senderId) {
     });
     const cleaned = kept.join('\n').trim();
     if (cleaned.length >= 15) return cleaned;
-    if (keep) {
-      const fallback = getPriceReply(keep);
-      if (keepCat === 'headlight') return fallback + '\n' + buildHeadlightBenefitsSnippet(keep);
-      return fallback || reply;
-    }
+    if (keep) { const fallback = getPriceReply(keep); return keepCat === 'headlight' ? (fallback + '\n' + buildHeadlightBenefitsSnippet(keep)) : (fallback || reply); }
     return reply;
   } catch (_) { return reply; }
 }
 function isCriticalHandoverQuestion(text = '') {
   return /প্রতারণা|fraud|scam|আইনগত ব্যবস্থা|legal action|মামলা|মারাত্মক দুর্ঘটনা|serious injury|আগুন লেগেছে|fire hazard|ব্যাটারি বিস্ফোরণ|battery exploded|চার্জে আগুন|payment deducted twice|দুইবার টাকা কাটা|ভুল পেমেন্ট|টাকা কেটে নিয়েছে/i.test(String(text || '').normalize('NFKC'));
 }
-
 function inferCategoryFromBotText(botText = '') {
-  const t = normalizeText(botText);
-  if (!t) return null;
+  const t = normalizeText(botText); if (!t) return null;
   if (/এঞ্জেল\s*উইংস|ঈগল\s*লাইট|ডানা\s*লাইট|angel\s*wings|সাদা,\s*লাল\s*ও\s*নীল/.test(t)) return 'angelwings';
   if (/হেডলাইট|হেড\s*লাইট|\bh4\b|এইচ\s*৪|ফিটমেন্ট\s*চেক|মডেল\s*নাম্বার/.test(t)) return 'headlight';
   if (/ফগ\s*লাইট|৫\s*লেন্স|১২\s*লেন্স|5\s*lens|12\s*lens/.test(t)) return 'foglight';
   return null;
 }
-
 function buildDynamicFoglightOptionsReply(vehicleCategory = null, activeFogProduct = null) {
-  const deliv = catalogExtras?.delivery || {};
-  const inside = Number(deliv.insideGazipur ?? 50);
-  const outside = Number(deliv.outsideGazipur ?? 100);
+  const deliv = catalogExtras?.delivery || {}, inside = Number(deliv.insideGazipur ?? 50), outside = Number(deliv.outsideGazipur ?? 100);
   const fogProds = products.filter(p => getProductCategoryKey(p) === 'foglight' && String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK');
   if (!fogProds.length) return 'দুঃখিত ভাই, বর্তমানে ফগ লাইট স্টকে নেই।';
-
   const formatLine = p => {
-    const num = Number(p.price);
-    const free = core.isFreeDeliveryProduct(p);
-    const delivTxt = free
-      ? 'সারাদেশে ফ্রি হোম ডেলিভারি ✅'
-      : (Number.isFinite(num) ? ('গাজীপুরে ' + inside + ' টাকা -> মোট ' + (num + inside) + ' টাকা, বাইরে ' + outside + ' টাকা -> মোট ' + (num + outside) + ' টাকা') : '');
+    const num = Number(p.price), free = core.isFreeDeliveryProduct(p);
+    const delivTxt = free ? 'সারাদেশে ফ্রি হোম ডেলিভারি ✅' : (Number.isFinite(num) ? ('গাজীপুরে ' + inside + ' টাকা -> মোট ' + (num + inside) + ' টাকা, বাইরে ' + outside + ' টাকা -> মোট ' + (num + outside) + ' টাকা') : '');
     return shortProductName(p) + ' — ' + p.price + ' টাকা' + (delivTxt ? ' (' + delivTxt + ')' : '');
   };
-
-  if (activeFogProduct) {
-    return buildSmartUniversalCustomizationReply(activeFogProduct, '', {}, {
-      faqs, delivery: deliv, isFreeDelivery: core.isFreeDeliveryProduct
-    });
-  }
-
+  if (activeFogProduct) return buildSmartUniversalCustomizationReply(activeFogProduct, '', {}, { faqs, delivery: deliv, isFreeDelivery: core.isFreeDeliveryProduct });
   const mountTip = 'বক্সের সাথেই মাউন্টিং ব্র্যাকেট ও নাট-বোল্ট থাকে, তাই মূল তার না কেটে আলাদা সুইচ বা হারনেস দিয়ে সহজেই কাস্টমাইজ করে সেট করা যায়।';
-  if (vehicleCategory === 'bike_small') {
-    const target = fogProds.find(p => /5|৫/.test(String(p.name || ''))) || fogProds[0];
-    return 'জ্বি ভাই, সব বাইক, স্কুটার, ই-বাইক, ভ্যান বা অটোতে (১২V–৮০V DC) ইউনিভার্সাল ফিট হয়। বাইক বা ছোট গাড়ির জন্য আমাদের ' + formatLine(target) + ' বেশ উপযোগী।\n' + mountTip;
-  }
-  if (vehicleCategory === 'car_big') {
-    const target = fogProds.find(p => /12|১২/.test(String(p.name || ''))) || fogProds[fogProds.length - 1];
-    return 'জ্বি ভাই, সব ১২V/২৪V গাড়িতে (১২V–৮০V DC) ইউনিভার্সাল ফিট হয়। কার, পিকআপ, ট্রাক বা বড় গাড়ির জন্য আমাদের ' + formatLine(target) + ' উপযোগী।\n' + mountTip;
-  }
-  const lines = fogProds.map((p, i) => (i + 1) + ') ' + formatLine(p));
-  return 'আমাদের ফগ লাইটগুলো সম্পূর্ণ ইউনিভার্সাল (১২V–৮০V DC)—সব বাইক, ভ্যান, অটো, সিএনজি, কার ও পিকআপে ফিট হয়:\n' + lines.join('\n') + '\n' + mountTip + '\nআপনি এটি কোন বাহনের জন্য নিচ্ছেন (বাইক/ছোট গাড়ি নাকি কার/পিকআপ) জানালে সঠিক লেন্সের বিস্তারিত জানিয়ে দেব 😊';
+  if (vehicleCategory === 'bike_small') { const target = fogProds.find(p => /5|৫/.test(String(p.name || ''))) || fogProds[0]; return 'জ্বি ভাই, সব বাইক, স্কুটার, ই-বাইক, ভ্যান বা অটোতে (১২V–৮০V DC) ইউনিভার্সাল ফিট হয়। বাইক বা ছোট গাড়ির জন্য আমাদের ' + formatLine(target) + ' বেশ উপযোগী।\n' + mountTip; }
+  if (vehicleCategory === 'car_big') { const target = fogProds.find(p => /12|১২/.test(String(p.name || ''))) || fogProds[fogProds.length - 1]; return 'জ্বি ভাই, সব ১২V/২৪V গাড়িতে (১২V–৮০V DC) ইউনিভার্সাল ফিট হয়। কার, পিকআপ, ট্রাক বা বড় গাড়ির জন্য আমাদের ' + formatLine(target) + ' উপযোগী।\n' + mountTip; }
+  return 'আমাদের ফগ লাইটগুলো সম্পূর্ণ ইউনিভার্সাল (১২V–৮০V DC)—সব বাইক, ভ্যান, অটো, সিএনজি, কার ও পিকআপে ফিট হয়:\n' + fogProds.map((p, i) => (i + 1) + ') ' + formatLine(p)).join('\n') + '\n' + mountTip + '\nআপনি এটি কোন বাহনের জন্য নিচ্ছেন (বাইক/ছোট গাড়ি নাকি কার/পিকআপ) জানালে সঠিক লেন্সের বিস্তারিত জানিয়ে দেব 😊';
 }
 
-// -----------------------------------------------------------------------------
-// Main Customer Message Pipeline
-// -----------------------------------------------------------------------------
 async function processCustomerMessage(senderId, text, attachments = [], messageId = null, extraCtx = {}) {
   const id = String(senderId), customerText = String(text || '').normalize('NFKC').trim();
   if (getTakeoverState(id)) return;
+  const realIncomingImages = attachments.filter(x => x.type === 'image' && x.payload?.url && !aiHelper.isStickerAttachment(x));
+  const hasIncomingImage = realIncomingImages.length > 0;
   try {
     let adPostCaption = '';
-    if (Array.isArray(extraCtx.postIds) && extraCtx.postIds.length && !extraCtx.extraText) {
-      adPostCaption = await fetchPostCaption(extraCtx.postIds[0]);
-    }
+    if (Array.isArray(extraCtx.postIds) && extraCtx.postIds.length && !extraCtx.extraText) adPostCaption = await fetchPostCaption(extraCtx.postIds[0]);
     const combinedContextSeed = [customerText, extraCtx.extraText || '', adPostCaption].filter(Boolean).join('\n');
     const incomingUrls = [...extractUrls(combinedContextSeed), ...(extraCtx.urls || [])];
     const linkedProducts = [...new Map(incomingUrls.map(url => core.catalogProductForUrl(url)).filter(Boolean).map(p => [String(p.id), p])).values()];
@@ -1067,8 +829,7 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
     else if (extraCtx.extraText || adPostCaption) core.resolveConversationTopic([extraCtx.extraText, adPostCaption].filter(Boolean).join('\n'), id);
     core.resolveConversationTopic(customerText, id);
 
-    const customerRecord = ensureCustomer(id);
-    const tone = detectCustomerTone(customerText);
+    const customerRecord = ensureCustomer(id), tone = detectCustomerTone(customerText);
     if (customerText) { customerRecord.toneProfile = tone; saveStorage(); }
 
     if (db.pendingHandover[id] && !db.pendingHandover[id].orderDraft) {
@@ -1076,99 +837,63 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
       if (isNo(customerText)) { delete db.pendingHandover[id]; saveStorage(); await sendFacebookMessage(id, 'ঠিক আছে, আপাতত AI সহায়তা চালু থাকছে। কীভাবে সাহায্য করতে পারি? 😊'); return; }
       delete db.pendingHandover[id]; saveStorage();
     }
-
     const orderDraft = core.getOrderDraft(id);
     if (orderDraft && isNo(customerText)) {
-      delete db.orderDrafts[id]; delete db.pendingHandover[id];
-      customerRecord.endedConversation = true;
-      cancelQuickFollowup(id); saveStorage();
-      await sendFacebookMessage(id, 'ঠিক আছে, কোনো সমস্যা নেই। অন্য কোনো তথ্য জানার থাকলে বা পরবর্তীতে অর্ডার করতে চাইলে জানাবেন, সাহায্য করতে প্রস্তুত! 😊', { skipQuickFollowup: true });
-      return;
+      delete db.orderDrafts[id]; delete db.pendingHandover[id]; customerRecord.endedConversation = true;
+      cancelQuickFollowup(id); cancelMediaReturnFollowup(id); saveStorage();
+      await sendFacebookMessage(id, 'ঠিক আছে, কোনো সমস্যা নেই। অন্য কোনো তথ্য জানার থাকলে বা পরবর্তীতে অর্ডার করতে চাইলে জানাবেন, সাহায্য করতে প্রস্তুত! 😊', { skipQuickFollowup: true }); return;
     }
     if (isCriticalHandoverQuestion(customerText)) { await askHandoverConsent(id, 'Critical customer issue'); return; }
-
-    const realIncomingImages = attachments.filter(x => x.type === 'image' && x.payload?.url && !aiHelper.isStickerAttachment(x));
-    const hasIncomingImage = realIncomingImages.length > 0;
     if (!customerText && attachments.length > 0 && attachments.every(aiHelper.isStickerAttachment)) {
-      await sendFacebookMessage(id, 'ধন্যবাদ! 😊 আমাদের কোন লাইটটি সম্পর্কে জানতে চান? নাম বলুন অথবা ছবি পাঠান!');
-      return;
+      await sendFacebookMessage(id, 'ধন্যবাদ! 😊 আমাদের কোন লাইটটি সম্পর্কে জানতে চান? নাম বলুন অথবা ছবি পাঠান!'); return;
     }
 
     const lastBotText = [...getHistory(id)].reverse().find(h => h.role === 'assistant')?.text || '';
     const acceptingSoftOrderPrompt = isYes(customerText) && /(?:অর্ডার\s*করতে\s*চাচ্ছেন|অর্ডার\s*করতে\s*চান|অর্ডার\s*করবেন|নিতে\s*চাচ্ছেন|নিতে\s*চান)/i.test(lastBotText);
-
     const inDraft = Boolean(orderDraft);
-    const orderIntent = isExplicitOrderIntent(customerText) || isHowToOrderQuestion(customerText) || acceptingSoftOrderPrompt;
-    const draftWantsAddressLine = Boolean(orderDraft && orderDraft.stage === 'awaiting_details' && orderDraft.phone && !orderDraft.address
-      && !looksLikeQuestion(customerText) && stripPhones(customerText).length >= 8 && !isNo(customerText));
+    const mediaTypesRequested = !hasIncomingImage ? core.getMediaTypes(customerText) : [];
+    const wantsMediaFirst = mediaTypesRequested.length > 0 && !extractPhone(customerText) && !extractAddress(customerText) && !inDraft;
+    const orderIntent = !wantsMediaFirst && (isExplicitOrderIntent(customerText) || isHowToOrderQuestion(customerText) || acceptingSoftOrderPrompt);
+    const draftWantsAddressLine = Boolean(orderDraft && orderDraft.stage === 'awaiting_details' && orderDraft.phone && !orderDraft.address && !looksLikeQuestion(customerText) && stripPhones(customerText).length >= 8 && !isNo(customerText));
     const enteringOrderDetails = inDraft && (Boolean(extractPhone(customerText) || extractAddress(customerText)) || draftWantsAddressLine);
     const pickingDraftProduct = Boolean(orderDraft && orderDraft.stage === 'choose_product' && core.findActiveProduct(id));
 
     if (customerRecord.lastAiTurn && Date.now() - Number(customerRecord.lastAiTurn.at || 0) < 30 * 60 * 1000) {
       const prevTurn = customerRecord.lastAiTurn;
-      const isNegativeSignal = /(?:ভুল|এটা না|ওটা না|বলছি না|বুঝিনি|বুঝতে পারিনি|আরেকটা বলছি|একই উত্তর|wrong|not this)/i.test(customerText);
-      if (isNegativeSignal) {
+      if (/(?:ভুল|এটা না|ওটা না|বলছি না|বুঝিনি|বুঝতে পারিনি|আরেকটা বলছি|একই উত্তর|wrong|not this)/i.test(customerText)) {
         if (prevTurn.learnedId) core.recordLearnedOutcome(prevTurn.learnedId, false);
-        delete customerRecord.lastAiTurn;
-        saveStorage();
+        delete customerRecord.lastAiTurn; saveStorage();
       } else if (orderIntent || enteringOrderDetails || isYes(customerText) || aiHelper.isPureThanksOrAck(customerText) || isBillingQuestion(customerText) || isPriceQuestion(customerText) || findVehicleCompatibility(customerText) || extractAngelWingsColor(customerText)) {
-        core.learnFromInteraction({
-          senderId: id,
-          question: prevTurn.question,
-          answer: prevTurn.answer,
-          source: 'self_learned_ai',
-          product: prevTurn.productId ? products.find(p => String(p.id) === String(prevTurn.productId)) : null,
-          category: prevTurn.category,
-          tone: prevTurn.tone
-        });
-        delete customerRecord.lastAiTurn;
-        saveStorage();
+        core.learnFromInteraction({ senderId: id, question: prevTurn.question, answer: prevTurn.answer, source: 'self_learned_ai', product: prevTurn.productId ? products.find(p => String(p.id) === String(prevTurn.productId)) : null, category: prevTurn.category, tone: prevTurn.tone });
+        delete customerRecord.lastAiTurn; saveStorage();
       }
     }
 
-    // Out-of-catalog text inquiry check (horn, helmet, H7, indicator, etc.)
     if (!hasIncomingImage && !orderIntent && !enteringOrderDetails) {
       const outReq = detectOutOfCatalogProductRequest(customerText, products, faqs);
-      if (outReq) {
-        await sendFacebookMessage(id, buildOutOfCatalogTextReply(outReq.requestedItem, tone));
-        return;
-      }
+      if (outReq) { await sendFacebookMessage(id, buildOutOfCatalogTextReply(outReq.requestedItem, tone)); return; }
     }
 
     if (orderIntent || enteringOrderDetails || pickingDraftProduct) {
       if (hasIncomingImage) {
         try { await generateAIResponse(customerText, attachments, id, messageId, tone); } catch (_) {}
-        if (customerRecord.lastImageProductId === 'NONE') {
-          await sendFacebookMessage(id, 'দুঃখিত ভাই, আপনার পাঠানো ছবিটি আমাদের ক্যাটালগের কোনো পণ্যের সাথে মিলছে না। আমাদের ক্যাটালগে থাকা কোন পণ্যটি অর্ডার করতে চান তার নাম লিখুন বা পরিষ্কার ছবি পাঠান 😊');
-          return;
-        }
+        if (customerRecord.lastImageProductId === 'NONE') { await sendFacebookMessage(id, 'দুঃখিত ভাই, আপনার পাঠানো ছবিটি আমাদের ক্যাটালগের কোনো পণ্যের সাথে মিলছে না। আমাদের ক্যাটালগে থাকা কোন পণ্যটি অর্ডার করতে চান তার নাম লিখুন বা পরিষ্কার ছবি পাঠান 😊'); return; }
       }
       const orderTarget = core.resolveConversationTopic(customerText, id).product;
       if (orderTarget && String(orderTarget.stockStatus || '').toUpperCase() === 'OUT_OF_STOCK') {
         delete db.orderDrafts[id]; saveStorage();
-        await sendFacebookMessage(id, aiHelper.buildProductStockReply(orderTarget, products, {
-          delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct, allowSuggestions: isSuggestionsEnabled()
-        }));
-        return;
+        await sendFacebookMessage(id, aiHelper.buildProductStockReply(orderTarget, products, { delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct, allowSuggestions: isSuggestionsEnabled() })); return;
       }
-      await core.handleOrderFlow(id, customerText, messageId);
-      return;
+      await core.handleOrderFlow(id, customerText, messageId); return;
     }
 
-    let topicNow = core.getCurrentTopic(id);
-    let activeCat = topicNow.product ? getProductCategoryKey(topicNow.product) : topicNow.category;
+    let topicNow = core.getCurrentTopic(id), activeCat = topicNow.product ? getProductCategoryKey(topicNow.product) : topicNow.category;
     if (!activeCat && !hasIncomingImage) {
       const inferred = inferCategoryFromBotText(lastBotText);
       if (inferred) {
-        activeCat = inferred;
-        core.setActiveCategory(id, inferred);
-        if (inferred === 'headlight') {
-          const h4 = products.find(p => getProductCategoryKey(p) === 'headlight');
-          if (h4) { core.rememberActiveProduct(id, h4); topicNow = core.getCurrentTopic(id); }
-        } else if (inferred === 'angelwings') {
-          const aw = products.find(p => getProductCategoryKey(p) === 'angelwings');
-          if (aw) { core.rememberActiveProduct(id, aw); topicNow = core.getCurrentTopic(id); }
-        }
+        activeCat = inferred; core.setActiveCategory(id, inferred);
+        if (inferred === 'headlight') { const h4 = products.find(p => getProductCategoryKey(p) === 'headlight'); if (h4) { core.rememberActiveProduct(id, h4); topicNow = core.getCurrentTopic(id); } }
+        else if (inferred === 'angelwings') { const aw = products.find(p => getProductCategoryKey(p) === 'angelwings'); if (aw) { core.rememberActiveProduct(id, aw); topicNow = core.getCurrentTopic(id); } }
       }
     }
 
@@ -1185,61 +910,43 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
 
     const nudgeOpts = (prod = null, cat = null) => {
       const lockedP = prod || core.findActiveProduct(id);
-      return {
-        customerText,
-        activeProduct: lockedP,
-        activeCategory: lockedP ? getProductCategoryKey(lockedP) : (cat || core.getCurrentTopic(id).category || activeCat),
-        hasOrderDraft: Boolean(core.getOrderDraft(id)),
-        customerState: customerRecord,
-        allowSuggestions: isSuggestionsEnabled()
-      };
+      return { customerText, activeProduct: lockedP, activeCategory: lockedP ? getProductCategoryKey(lockedP) : (cat || core.getCurrentTopic(id).category || activeCat), hasOrderDraft: Boolean(core.getOrderDraft(id)), customerState: customerRecord, allowSuggestions: isSuggestionsEnabled() };
     };
 
-    if (!hasIncomingImage && aiHelper.isPureGreeting(customerText, {
-      hasProductOrCategory: Boolean(core.findExactProduct(customerText) || getExplicitProductCategoryIntent(customerText)),
-      isPrice: isPriceQuestion(customerText), isStock: aiHelper.isStockQuestion(customerText),
-      isBilling: isBillingQuestion(customerText), isOrder: orderIntent
-    })) {
+    if (!hasIncomingImage && aiHelper.isPureGreeting(customerText, { hasProductOrCategory: Boolean(core.findExactProduct(customerText) || getExplicitProductCategoryIntent(customerText)), isPrice: isPriceQuestion(customerText), isStock: aiHelper.isStockQuestion(customerText), isBilling: isBillingQuestion(customerText), isOrder: orderIntent })) {
       if (customerRecord.lastGreetedAt && Date.now() - Number(customerRecord.lastGreetedAt) < 20000) return;
       customerRecord.lastGreetedAt = Date.now(); saveStorage();
-      await sendFacebookMessage(id, aiHelper.buildGreetingReply(customerText, products, { allowSuggestions: isSuggestionsEnabled() }));
-      return;
+      await sendFacebookMessage(id, aiHelper.buildGreetingReply(customerText, products, { allowSuggestions: isSuggestionsEnabled() })); return;
     }
 
     if (!hasIncomingImage && isShopLocationQuestion(customerText)) {
-      await sendFacebookMessage(id, buildShopLocationReply(tone, topicNow.product, activeCat, {
-        products, delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct
-      }));
-      return;
+      await sendFacebookMessage(id, buildShopLocationReply(tone, topicNow.product, activeCat, { products, delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct })); return;
+    }
+
+    if (!hasIncomingImage && mediaTypesRequested.length) {
+      const mediaReply = core.getProductMediaReply(customerText, id);
+      if (mediaReply) {
+        const mediaTargets = core.getMediaTargetsForTopic(customerText, id), singleMediaProd = mediaTargets.length === 1 ? mediaTargets[0] : null;
+        const priceLead = (isPriceQuestion(customerText) && singleMediaProd) ? (getPriceReply(singleMediaProd, { preferredColor: justPickedColor }) + '\n\n') : '';
+        const primaryKind = (mediaTypesRequested.includes('videos') && !mediaTypesRequested.includes('images')) ? 'videos' : 'images';
+        await sendFacebookMessage(id, aiHelper.appendSalesNudge(limitToFiveLines(priceLead + mediaReply, 10), nudgeOpts(singleMediaProd)), { isMediaReply: Boolean(mediaTargets.length), mediaKind: primaryKind });
+        if (mediaTargets.length) core.markServed(id, mediaTargets, mediaTypesRequested);
+        return;
+      }
     }
 
     if (!hasIncomingImage && aiHelper.isStockQuestion(customerText) && !isBillingQuestion(customerText) && !isPriceQuestion(customerText)) {
       const topicStock = core.resolveConversationTopic(customerText, id);
-      if (topicStock.product) {
-        await sendFacebookMessage(id, aiHelper.buildProductStockReply(topicStock.product, products, {
-          delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct, allowSuggestions: isSuggestionsEnabled()
-        }));
-        return;
-      }
+      if (topicStock.product) { await sendFacebookMessage(id, aiHelper.buildProductStockReply(topicStock.product, products, { delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct, allowSuggestions: isSuggestionsEnabled() })); return; }
       if (!topicStock.category) { await sendFacebookMessage(id, aiHelper.buildCatalogStockOverviewReply(products)); return; }
     }
 
-    if (!hasIncomingImage && core.getMediaTypes(customerText).length) {
-      const reply = core.getProductMediaReply(customerText, id);
-      if (reply) {
-        const mediaProd = core.resolveConversationTopic(customerText, id).product;
-        await sendFacebookMessage(id, aiHelper.appendSalesNudge(limitToFiveLines(reply, 8), nudgeOpts(mediaProd)));
-        core.markServed(id, mediaProd, core.getMediaTypes(customerText));
-        return;
-      }
-    }
     if (!hasIncomingImage && core.isLightQualityQuestion(customerText) && !core.alreadyServedMedia(id)) {
-      const imageFirst = /দেখতে\s*কেমন|কেমন\s*দেখ/.test(normalizeText(customerText));
-      const reply = core.getProductMediaReply(customerText, id, { implicitTypes: imageFirst ? ['images', 'videos'] : ['videos', 'images'] });
+      const imageFirst = /দেখতে\s*কেমন|কেমন\s*দেখ/.test(normalizeText(customerText)), reply = core.getProductMediaReply(customerText, id, { implicitTypes: imageFirst ? ['images', 'videos'] : ['videos', 'images'] });
       if (reply) {
-        const mediaProd = core.resolveConversationTopic(customerText, id).product;
-        await sendFacebookMessage(id, aiHelper.appendSalesNudge(limitToFiveLines(reply, 8), nudgeOpts(mediaProd)));
-        core.markServed(id, mediaProd, ['videos', 'images']);
+        const mediaTargets = core.getMediaTargetsForTopic(customerText, id), singleMediaProd = mediaTargets.length === 1 ? mediaTargets[0] : null;
+        await sendFacebookMessage(id, aiHelper.appendSalesNudge(limitToFiveLines(reply, 8), nudgeOpts(singleMediaProd)), { isMediaReply: Boolean(mediaTargets.length), mediaKind: imageFirst ? 'images' : 'videos' });
+        if (mediaTargets.length) core.markServed(id, mediaTargets, ['videos', 'images']);
         return;
       }
     }
@@ -1251,164 +958,79 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
     if (!hasIncomingImage && activeCat !== 'foglight' && activeCat !== 'angelwings' && (!asksNonFitmentFeatureOrBenefit || hasDirectVehicleMention) && !isPriceQuestion(customerText) && !isBillingQuestion(customerText) && !/(?:ডেলিভারি|ডিলিভারি|delivery|ওয়ারেন্টি|warranty)/i.test(customerText)) {
       const pendingAns = core.resolvePendingVehicleAnswer(id, customerText);
       if (pendingAns) {
-        if (pendingAns.incompatibleBike) {
-          await sendFacebookMessage(id, buildIncompatibleHeadlightReply(pendingAns.incompatibleBike, { allowSuggestions: isSuggestionsEnabled(), products }));
-          return;
-        }
-        if (pendingAns.faq) {
-          await sendFacebookMessage(id, core.formatFitmentFaqReply(id, pendingAns.faq));
-          return;
-        }
-        if (pendingAns.row) {
-          const h4 = products.find(p => getProductCategoryKey(p) === 'headlight');
-          if (h4) core.rememberActiveProduct(id, h4);
-          await sendFacebookMessage(id, buildVehicleFitmentReply(pendingAns.row) + '\n' + core.buildHeadlightConfirmTail());
-          return;
-        }
+        if (pendingAns.incompatibleBike) { await sendFacebookMessage(id, buildIncompatibleHeadlightReply(pendingAns.incompatibleBike, { allowSuggestions: isSuggestionsEnabled(), products })); return; }
+        if (pendingAns.faq) { await sendFacebookMessage(id, core.formatFitmentFaqReply(id, pendingAns.faq)); return; }
+        if (pendingAns.row) { const h4 = products.find(p => getProductCategoryKey(p) === 'headlight'); if (h4) core.rememberActiveProduct(id, h4); await sendFacebookMessage(id, buildVehicleFitmentReply(pendingAns.row) + '\n' + core.buildHeadlightConfirmTail()); return; }
       }
-
       if (awaitingModel) {
         const incomp = findIncompatibleHeadlightBike(customerText);
-        if (incomp) {
-          delete customerRecord.pendingVehicleAsk;
-          await sendFacebookMessage(id, buildIncompatibleHeadlightReply(incomp, { allowSuggestions: isSuggestionsEnabled(), products }));
-          return;
-        }
+        if (incomp) { delete customerRecord.pendingVehicleAsk; await sendFacebookMessage(id, buildIncompatibleHeadlightReply(incomp, { allowSuggestions: isSuggestionsEnabled(), products })); return; }
         const directRow = findVehicleCompatibility(customerText);
-        if (directRow) {
-          delete customerRecord.pendingVehicleAsk;
-          core.rememberVehicleModel(id, customerText);
-          const h4 = products.find(p => getProductCategoryKey(p) === 'headlight');
-          if (h4) core.rememberActiveProduct(id, h4);
-          await sendFacebookMessage(id, buildVehicleFitmentReply(directRow) + '\n' + core.buildHeadlightConfirmTail());
-          return;
-        }
+        if (directRow) { delete customerRecord.pendingVehicleAsk; core.rememberVehicleModel(id, customerText); const h4 = products.find(p => getProductCategoryKey(p) === 'headlight'); if (h4) core.rememberActiveProduct(id, h4); await sendFacebookMessage(id, buildVehicleFitmentReply(directRow) + '\n' + core.buildHeadlightConfirmTail()); return; }
         const famHint = findVehicleFamilyHint(customerText);
-        if (famHint && customerText.length <= 45) {
-          core.setPendingVehicleAsk(id, { kind: 'family', word: famHint.word });
-          await sendFacebookMessage(id, famHint.ask + '\nসঠিক মডেলটা জানালে আমি এখনই মিলিয়ে বলে দিচ্ছি H4 হেডলাইটটি আপনার বাইকে সরাসরি ফিট হবে কি না 🏍️');
-          return;
-        }
+        if (famHint && customerText.length <= 45) { core.setPendingVehicleAsk(id, { kind: 'family', word: famHint.word }); await sendFacebookMessage(id, famHint.ask + '\nসঠিক মডেলটা জানালে আমি এখনই মিলিয়ে বলে দিচ্ছি H4 হেডলাইটটি আপনার বাইকে সরাসরি ফিট হবে কি না 🏍️'); return; }
         const faqFit = core.findHeadlightFitmentFaq(customerText);
-        if (faqFit && customerText.length <= 80) {
-          delete customerRecord.pendingVehicleAsk;
-          await sendFacebookMessage(id, core.formatFitmentFaqReply(id, faqFit));
-          return;
-        }
+        if (faqFit && customerText.length <= 80) { delete customerRecord.pendingVehicleAsk; await sendFacebookMessage(id, core.formatFitmentFaqReply(id, faqFit)); return; }
       }
-
       const splitVehicle = (!activeCat || activeCat === 'headlight') ? core.findVehicleFromSplitMessages(id, customerText) : null;
-      if (splitVehicle) {
-        delete customerRecord.pendingVehicleAsk;
-        core.rememberVehicleModel(id, splitVehicle.text);
-        const h4 = products.find(p => getProductCategoryKey(p) === 'headlight');
-        if (h4) core.rememberActiveProduct(id, h4);
-        await sendFacebookMessage(id, buildVehicleFitmentReply(splitVehicle.row) + '\n' + core.buildHeadlightConfirmTail());
-        return;
-      }
-
+      if (splitVehicle) { delete customerRecord.pendingVehicleAsk; core.rememberVehicleModel(id, splitVehicle.text); const h4 = products.find(p => getProductCategoryKey(p) === 'headlight'); if (h4) core.rememberActiveProduct(id, h4); await sendFacebookMessage(id, buildVehicleFitmentReply(splitVehicle.row) + '\n' + core.buildHeadlightConfirmTail()); return; }
       if (isYearOnlyMessage(customerText)) {
         const yearRow = core.savedRecentVehicleRow(id), modelYear = extractModelYear(customerText);
-        if (yearRow && modelYear) {
-          delete customerRecord.pendingVehicleAsk;
-          const yearReply = buildVehicleYearReply(yearRow, modelYear);
-          const outMsg = vehicleYearInRange(yearRow, modelYear) === false
-            ? yearReply
-            : (yearReply + '\n' + core.buildHeadlightConfirmTail());
-          await sendFacebookMessage(id, outMsg);
-          return;
-        }
+        if (yearRow && modelYear) { delete customerRecord.pendingVehicleAsk; const yr = buildVehicleYearReply(yearRow, modelYear); await sendFacebookMessage(id, vehicleYearInRange(yearRow, modelYear) === false ? yr : (yr + '\n' + core.buildHeadlightConfirmTail())); return; }
       }
     }
 
     if (!hasIncomingImage && isPriceBargainObjection(customerText)) {
       const priceProd = core.findExactProduct(customerText) || core.findActiveProduct(id);
-      const priceLine = (isPriceQuestion(customerText) && priceProd)
-        ? (getPriceReply(priceProd, { preferredColor: justPickedColor }) || '')
-        : '';
-      const bargainMsg = priceLine ? (priceLine + '\n\n' + buildPriceBargainReply(tone)) : buildPriceBargainReply(tone);
-      await sendFacebookMessage(id, bargainMsg);
-      return;
+      const priceLine = (isPriceQuestion(customerText) && priceProd) ? (getPriceReply(priceProd, { preferredColor: justPickedColor }) || '') : '';
+      await sendFacebookMessage(id, priceLine ? (priceLine + '\n\n' + buildPriceBargainReply(tone)) : buildPriceBargainReply(tone)); return;
     }
 
     if (!hasIncomingImage && justPickedColor && !isPriceQuestion(customerText) && !isBillingQuestion(customerText) && !/(?:ডেলিভারি|delivery|ওয়ারেন্টি|warranty)/i.test(customerText)) {
       const awProd = products.find(p => getProductCategoryKey(p) === 'angelwings') || topicNow.product;
-      const priceDelivery = awProd
-        ? getPriceReply(awProd, { preferredColor: justPickedColor })
-        : (justPickedColor + ' কালারটি আমাদের স্টকে আছে ✅।');
-      await sendFacebookMessage(id, priceDelivery + '\nএটি সম্পূর্ণ ওয়াটারপ্রুফ, ৯V–৪৫V DC সব বাইক/স্কুটার/অটোতে সহজেই ফিট হয় ও ৭ দিনের চেক ওয়ারেন্টি রয়েছে।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আর কিছু জানার আছে?');
-      return;
+      const priceDelivery = awProd ? getPriceReply(awProd, { preferredColor: justPickedColor }) : (justPickedColor + ' কালারটি আমাদের স্টকে আছে ✅।');
+      await sendFacebookMessage(id, priceDelivery + '\nএটি সম্পূর্ণ ওয়াটারপ্রুফ, ৯V–৪৫V DC সব বাইক/স্কুটার/অটোতে সহজেই ফিট হয় ও ৭ দিনের চেক ওয়ারেন্টি রয়েছে।\nআপনি কি এটি অর্ডার করতে চাচ্ছেন, নাকি আর কিছু জানার আছে?'); return;
     }
 
-    // Catalog-verified Universal Fitment Check (Fog Lights, Angel Wings, or any Universal item)
     if (!hasIncomingImage && isUniversal12VFitmentQuestion(customerText, activeCat) && getProductCategoryKey(topicNow.product) !== 'headlight') {
-      if (topicNow.product && isProductUniversalFitment(topicNow.product, faqs).universal) {
-        await sendFacebookMessage(id, buildSmartUniversalCustomizationReply(topicNow.product, customerText, tone, {
-          faqs, delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct
-        }));
-        return;
-      }
+      if (topicNow.product && isProductUniversalFitment(topicNow.product, faqs).universal) { await sendFacebookMessage(id, buildSmartUniversalCustomizationReply(topicNow.product, customerText, tone, { faqs, delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct })); return; }
       if (activeCat === 'foglight') {
         const vehPref = extractVehicleTypePreference(customerText);
         if (vehPref === 'bike_small' || vehPref === 'car_big') {
           customerRecord.vehicleCategory = vehPref;
           const fogProds = products.filter(p => getProductCategoryKey(p) === 'foglight' && String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK');
-          const picked = vehPref === 'bike_small'
-            ? (fogProds.find(p => /5|৫/.test(String(p.name || ''))) || fogProds[0])
-            : (fogProds.find(p => /12|১২/.test(String(p.name || ''))) || fogProds[fogProds.length - 1]);
-          if (picked && !topicNow.product) core.rememberActiveProduct(id, picked);
-          saveStorage();
-          await sendFacebookMessage(id, buildDynamicFoglightOptionsReply(vehPref, picked));
-          return;
+          const picked = vehPref === 'bike_small' ? (fogProds.find(p => /5|৫/.test(String(p.name || ''))) || fogProds[0]) : (fogProds.find(p => /12|১২/.test(String(p.name || ''))) || fogProds[fogProds.length - 1]);
+          if (picked && !topicNow.product) core.rememberActiveProduct(id, picked); saveStorage();
+          await sendFacebookMessage(id, buildDynamicFoglightOptionsReply(vehPref, picked)); return;
         }
       }
-      await sendFacebookMessage(id, buildUniversal12VFitmentReply(activeCat, customerRecord, {
-        products, faqs, activeProduct: topicNow.product, delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct
-      }));
-      return;
+      await sendFacebookMessage(id, buildUniversal12VFitmentReply(activeCat, customerRecord, { products, faqs, activeProduct: topicNow.product, delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct })); return;
     }
 
-    // Foglight vehicle type reply (within foglight only)
     if (!hasIncomingImage && activeCat === 'foglight' && getProductCategoryKey(topicNow.product) !== 'headlight' && getProductCategoryKey(topicNow.product) !== 'angelwings' && !isPriceQuestion(customerText) && !isBillingQuestion(customerText) && customerText.length <= 120 && !core.getMediaTypes(customerText).length && !core.isLightQualityQuestion(customerText) && !/(?:ডেলিভারি|delivery|ওয়ারেন্টি|warranty)/i.test(customerText)) {
       const vehPref = extractVehicleTypePreference(customerText);
       if (vehPref === 'bike_small' || vehPref === 'car_big') {
         customerRecord.vehicleCategory = vehPref;
         const fogProds = products.filter(p => getProductCategoryKey(p) === 'foglight' && String(p.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK');
-        const picked = vehPref === 'bike_small'
-          ? (fogProds.find(p => /5|৫/.test(String(p.name || ''))) || fogProds[0])
-          : (fogProds.find(p => /12|১২/.test(String(p.name || ''))) || fogProds[fogProds.length - 1]);
-        if (picked && !topicNow.product) core.rememberActiveProduct(id, picked);
-        saveStorage();
-        await sendFacebookMessage(id, buildDynamicFoglightOptionsReply(vehPref, topicNow.product || picked));
-        return;
+        const picked = vehPref === 'bike_small' ? (fogProds.find(p => /5|৫/.test(String(p.name || ''))) || fogProds[0]) : (fogProds.find(p => /12|১২/.test(String(p.name || ''))) || fogProds[fogProds.length - 1]);
+        if (picked && !topicNow.product) core.rememberActiveProduct(id, picked); saveStorage();
+        await sendFacebookMessage(id, buildDynamicFoglightOptionsReply(vehPref, topicNow.product || picked)); return;
       }
-      if (vehPref === 'generic_vehicle') {
-        await sendFacebookMessage(id, buildDynamicFoglightOptionsReply(null, topicNow.product));
-        return;
-      }
+      if (vehPref === 'generic_vehicle') { await sendFacebookMessage(id, buildDynamicFoglightOptionsReply(null, topicNow.product)); return; }
     }
 
-    // Headlight vehicle inquiry (strictly stays on Headlight, NEVER suggests Fog Light)
     if (!hasIncomingImage && activeCat === 'headlight' && !isPriceQuestion(customerText) && !isBillingQuestion(customerText) && !core.getMediaTypes(customerText).length && !core.isLightQualityQuestion(customerText) && !/(?:ডেলিভারি|delivery|ওয়ারেন্টি|warranty)/i.test(customerText) && customerText.length <= 100) {
       const vehPref = extractVehicleTypePreference(customerText);
       if (vehPref && !hasDirectVehicleMention && !asksNonFitmentFeatureOrBenefit) {
-        const h4 = topicNow.product || products.find(p => getProductCategoryKey(p) === 'headlight');
-        if (h4) core.rememberActiveProduct(id, h4);
-        customerRecord.vehicleCategory = vehPref;
-        core.setPendingVehicleAsk(id, { kind: 'vehicle' });
-        saveStorage();
-        const pricePart = h4 ? ('\n' + getPriceReply(h4)) : '';
-        await sendFacebookMessage(id, buildHeadlightBenefitsSnippet(h4) + pricePart + '\nআপনার বাইক বা গাড়ির সঠিক মডেল নাম্বার ও সালটা জানালে এটি সরাসরি ফিট হবে কি না এখনই মিলিয়ে বলে দিচ্ছি 😊');
-        return;
+        const h4 = topicNow.product || products.find(p => getProductCategoryKey(p) === 'headlight'); if (h4) core.rememberActiveProduct(id, h4);
+        customerRecord.vehicleCategory = vehPref; core.setPendingVehicleAsk(id, { kind: 'vehicle' }); saveStorage();
+        await sendFacebookMessage(id, buildHeadlightBenefitsSnippet(h4) + (h4 ? ('\n' + getPriceReply(h4)) : '') + '\nআপনার বাইক বা গাড়ির সঠিক মডেল নাম্বার ও সালটা জানালে এটি সরাসরি ফিট হবে কি না এখনই মিলিয়ে বলে দিচ্ছি 😊'); return;
       }
     }
 
-    // Delivery / Free Delivery Question -> Always answered live from catalog.json
-    if (!hasIncomingImage && /(?:ডেলিভারি|ডিলিভারি|কুরিয়ার)\s*(?:চার্জ|খরচ|কত|কতো|আছে|হবে)|ফ্রি\s*(?:হোম\s*)?ডেলিভারি|delivery\s*(?:charge|fee)|free\s*(?:home\s*)?delivery|courier\s*(?:fee|charge)/i.test(customerText) && !isBillingQuestion(customerText)) {
+    if (!hasIncomingImage && /(?:ডেলিভারি|ডিলিভারি|কুরিয়ার)\s*(?:চার্জ|খরচ|কত|কতো|আছে|হবে)|(?:ডেলিভারি|delivery)\s*(?:কি\s*)?(?:ফ্রি|ফ্রী|free)|ফ্রি\s*(?:হোম\s*)?ডেলিভারি|delivery\s*(?:charge|fee)|free\s*(?:home\s*)?delivery|courier\s*(?:fee|charge)/i.test(customerText) && !isBillingQuestion(customerText)) {
       const activeP = core.findExactProduct(customerText) || core.findActiveProduct(id);
-      const delivMsg = core.buildDynamicDeliveryReply(activeP, customerText);
-      await sendFacebookMessage(id, aiHelper.appendSalesNudge(delivMsg, nudgeOpts(activeP)));
-      return;
+      await sendFacebookMessage(id, aiHelper.appendSalesNudge(core.buildDynamicDeliveryReply(activeP, customerText), nudgeOpts(activeP))); return;
     }
 
     const pureCatalogPrice = isPriceQuestion(customerText) && !/ফিচার|বৈশিষ্ট্য|বিবরণ|স্পেস|পাওয়ার|ওয়াট|লুমেন|ওয়ারেন্টি|গ্যারান্টি|ডেলিভারি|feature|spec|detail|warranty|power|lumen|delivery/i.test(customerText);
@@ -1416,87 +1038,47 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
     if (matchedFaq && String(matchedFaq.answer || '').trim()) {
       const faqAnswer = String(matchedFaq.answer).replace(/https?:\/\/(?:www\.)?impotech\.shop[^\s]*/gi, 'এই ইনবক্সে ঠিকানা ও মোবাইল নম্বর পাঠিয়ে').trim();
       await sendFacebookMessage(id, aiHelper.appendSalesNudge(faqAnswer, nudgeOpts()));
-      core.syncActiveProductFromReply(id, faqAnswer, { allowSwitch: false });
-      return;
+      core.syncActiveProductFromReply(id, faqAnswer, { allowSwitch: false }); return;
     }
 
     const fitmentContext = [getRecentConversationText(id, customerText), extraCtx.extraText || '', adPostCaption, db.customers[id]?.vehicleModelName || '', db.customers[id]?.activeProductName || ''].filter(Boolean).join('\n');
-    if (isVehicleHeadlightFitmentInquiry(customerText, fitmentContext, activeCat)) {
-      await sendFacebookMessage(id, core.buildFitmentAnswerWithQuestion(id, customerText, fitmentContext));
-      return;
-    }
+    if (isVehicleHeadlightFitmentInquiry(customerText, fitmentContext, activeCat)) { await sendFacebookMessage(id, core.buildFitmentAnswerWithQuestion(id, customerText, fitmentContext)); return; }
 
     if (!hasIncomingImage && isBillingQuestion(customerText)) {
       const customerContext = [...getHistory(id).filter(x => x.role === 'user').slice(-8).map(x => x.text), customerText].filter(Boolean).join('\n');
-      const topic = core.resolveConversationTopic(customerText, id);
-      const p = topic.product || core.findExactProduct(customerContext);
+      const topic = core.resolveConversationTopic(customerText, id), p = topic.product || core.findExactProduct(customerContext);
       if (p) {
-        const askedQuantity = extractQuantity(customerText, p), quantity = askedQuantity || 1;
-        const area = extractAddress(customerText) || (BD_PLACE_RE.test(customerText) ? customerText : '') || db.customers[id]?.address || '';
-        const free = core.isFreeDeliveryProduct(p);
-        const colorForBill = justPickedColor || (getProductCategoryKey(p) === 'angelwings' ? customerRecord.preferredColor : null);
-        const billBody = buildSmartBillReply(p, quantity, free ? 0 : getDeliveryFee(area, catalogExtras?.delivery), {
-          assumedQuantity: !askedQuantity, preferredColor: colorForBill, delivery: catalogExtras?.delivery || {}
-        });
-        const prefix = justPickedColor ? (justPickedColor + ' কালারটি আমাদের স্টকে আছে ✅।\n') : '';
-        await sendFacebookMessage(id, aiHelper.appendSalesNudge(prefix + limitToFiveLines(billBody, 8), { ...nudgeOpts(p), forceSoftOrderPrompt: Boolean(justPickedColor) }));
-        return;
+        const askedQuantity = extractQuantity(customerText, p), quantity = askedQuantity || 1, area = extractAddress(customerText) || (BD_PLACE_RE.test(customerText) ? customerText : '') || db.customers[id]?.address || '';
+        const free = core.isFreeDeliveryProduct(p), colorForBill = justPickedColor || (getProductCategoryKey(p) === 'angelwings' ? customerRecord.preferredColor : null);
+        const billBody = buildSmartBillReply(p, quantity, free ? 0 : getDeliveryFee(area, catalogExtras?.delivery), { assumedQuantity: !askedQuantity, preferredColor: colorForBill, delivery: catalogExtras?.delivery || {} });
+        await sendFacebookMessage(id, aiHelper.appendSalesNudge((justPickedColor ? (justPickedColor + ' কালারটি আমাদের স্টকে আছে ✅।\n') : '') + limitToFiveLines(billBody, 8), { ...nudgeOpts(p), forceSoftOrderPrompt: Boolean(justPickedColor) })); return;
       }
       if (topic.categoryProducts.length) {
-        const variants = topic.categoryProducts.slice(0, 6);
-        const area = extractAddress(customerText) || (BD_PLACE_RE.test(customerText) ? customerText : '') || '';
-        const deliv = catalogExtras?.delivery || {};
-        const inside = Number(deliv.insideGazipur ?? 50);
-        const outside = Number(deliv.outsideGazipur ?? 100);
-        const lines = variants.map((item, idx) => {
-          const free = core.isFreeDeliveryProduct(item);
-          const fee = free ? 0 : getDeliveryFee(area, deliv);
-          const unit = Number(item.price);
-          const feeText = free
-            ? ('ফ্রি ডেলিভারিসহ সর্বমোট ' + unit + ' টাকা')
-            : (fee === null ? ('গাজীপুরে মোট ' + (unit + inside) + ' টাকা, বাইরে মোট ' + (unit + outside) + ' টাকা') : ('ডেলিভারি ' + fee + ' টাকা সহ সর্বমোট ' + (unit + fee) + ' টাকা'));
-          return (idx + 1) + '. ' + shortProductName(item) + ' — ' + unit + ' টাকা (' + feeText + ')';
-        });
-        await sendFacebookMessage(id, lines.join('\n') + '\n\nকোনটি নিতে চাচ্ছেন জানালে বিস্তারিত সাহায্য করতে পারব 😊');
-        return;
+        const variants = topic.categoryProducts.slice(0, 6), area = extractAddress(customerText) || (BD_PLACE_RE.test(customerText) ? customerText : '') || '', deliv = catalogExtras?.delivery || {}, inside = Number(deliv.insideGazipur ?? 50), outside = Number(deliv.outsideGazipur ?? 100);
+        const lines = variants.map((item, idx) => { const free = core.isFreeDeliveryProduct(item), fee = free ? 0 : getDeliveryFee(area, deliv), unit = Number(item.price); return (idx + 1) + '. ' + shortProductName(item) + ' — ' + unit + ' টাকা (' + (free ? ('ফ্রি ডেলিভারিসহ সর্বমোট ' + unit + ' টাকা') : (fee === null ? ('গাজীপুরে মোট ' + (unit + inside) + ' টাকা, বাইরে মোট ' + (unit + outside) + ' টাকা') : ('ডেলিভারি ' + fee + ' টাকা সহ সর্বমোট ' + (unit + fee) + ' টাকা'))) + ')'; });
+        await sendFacebookMessage(id, lines.join('\n') + '\n\nকোনটি নিতে চাচ্ছেন জানালে বিস্তারিত সাহায্য করতে পারব 😊'); return;
       }
-      await sendFacebookMessage(id, 'মোট বিল জানতে পণ্যের নাম/মডেল এবং আপনার জেলা/এলাকা লিখুন।');
-      return;
+      await sendFacebookMessage(id, 'মোট বিল জানতে পণ্যের নাম/মডেল এবং আপনার জেলা/এলাকা লিখুন।'); return;
     }
 
     if (!hasIncomingImage && isPriceQuestion(customerText)) {
       const topic = core.resolveConversationTopic(customerText, id);
       if (topic.product) {
         const colorForPrice = justPickedColor || (getProductCategoryKey(topic.product) === 'angelwings' ? customerRecord.preferredColor : null);
-        const priceMsg = getPriceReply(topic.product, { preferredColor: colorForPrice }) || ('দুঃখিত, ' + topic.product.name + '-এর দাম বর্তমানে ক্যাটালগে উল্লেখ নেই।');
-        await sendFacebookMessage(id, aiHelper.appendSalesNudge(priceMsg, nudgeOpts(topic.product, topic.category || activeCat)));
-        return;
+        await sendFacebookMessage(id, aiHelper.appendSalesNudge(getPriceReply(topic.product, { preferredColor: colorForPrice }) || ('দুঃখিত, ' + topic.product.name + '-এর দাম বর্তমানে ক্যাটালগে উল্লেখ নেই।'), nudgeOpts(topic.product, topic.category || activeCat))); return;
       }
       if (topic.categoryProducts.length) {
-        const variants = topic.categoryProducts.slice(0, 12);
-        const lines = variants.map((item, idx) => (idx + 1) + '. ' + (getPriceReply(item) || (item.name + '-এর দাম ক্যাটালগে উল্লেখ নেই।')));
-        const suffix = variants.length > 1 ? '\n\nআপনি কোনটি নিতে চাচ্ছেন জানালে বিস্তারিত তথ্য দিতে পারব 😊' : '';
-        await sendFacebookMessage(id, lines.join('\n') + suffix);
-        return;
+        const variants = topic.categoryProducts.slice(0, 12), lines = variants.map((item, idx) => (idx + 1) + '. ' + (getPriceReply(item) || (item.name + '-এর দাম ক্যাটালগে উল্লেখ নেই।')));
+        await sendFacebookMessage(id, lines.join('\n') + (variants.length > 1 ? '\n\nআপনি কোনটি নিতে চাচ্ছেন জানালে বিস্তারিত তথ্য দিতে পারব 😊' : '')); return;
       }
-      if (customerRecord.lastImageProductId === 'NONE' && isGenericPriceQuestion(customerText)) {
-        await sendFacebookMessage(id, 'আগের পাঠানো ছবিটি আমাদের ক্যাটালগের কোনো পণ্যের সাথে মেলেনি। অনুগ্রহ করে পণ্যের নাম লিখুন অথবা স্পষ্ট একটি ছবি পাঠান 😊');
-        return;
-      }
-      if (!customerRecord.lastImageUrl && isGenericPriceQuestion(customerText)) {
-        await sendFacebookMessage(id, 'কোন পণ্যের দাম জানতে চান? পণ্যের নাম/মডেল লিখুন বা পণ্যের ছবি পাঠান।');
-        return;
-      }
+      if (customerRecord.lastImageProductId === 'NONE' && isGenericPriceQuestion(customerText)) { await sendFacebookMessage(id, 'আগের পাঠানো ছবিটি আমাদের ক্যাটালগের কোনো পণ্যের সাথে মেলেনি। অনুগ্রহ করে পণ্যের নাম লিখুন অথবা স্পষ্ট একটি ছবি পাঠান 😊'); return; }
+      if (!customerRecord.lastImageUrl && isGenericPriceQuestion(customerText)) { await sendFacebookMessage(id, 'কোন পণ্যের দাম জানতে চান? পণ্যের নাম/মডেল লিখুন বা পণ্যের ছবি পাঠান।'); return; }
     }
 
-    if (isYes(customerText) && /(ভিডিও|ছবি|ফটো|video|photo)/i.test(lastBotText)) {
-      if (await core.sendCurrentMedia(id, /ভিডিও|video/i.test(lastBotText) ? 'videos' : 'images')) return;
-    }
+    if (isYes(customerText) && /(ভিডিও|ছবি|ফটো|video|photo)/i.test(lastBotText)) { if (await core.sendCurrentMedia(id, /ভিডিও|video/i.test(lastBotText) ? 'videos' : 'images')) return; }
     if (!hasIncomingImage && aiHelper.isPureThanksOrAck(customerText)) {
-      customerRecord.endedConversation = true;
-      cancelQuickFollowup(id); saveStorage();
-      await sendFacebookMessage(id, 'ধন্যবাদ! 😊 পরবর্তীতে কোনো তথ্য জানতে বা অর্ডার করতে চাইলে মেসেজ দেবেন, আমরা সাহায্য করতে প্রস্তুত।', { skipQuickFollowup: true });
-      return;
+      customerRecord.endedConversation = true; cancelQuickFollowup(id); cancelMediaReturnFollowup(id); saveStorage();
+      await sendFacebookMessage(id, 'ধন্যবাদ! 😊 পরবর্তীতে কোনো তথ্য জানতে বা অর্ডার করতে চাইলে মেসেজ দেবেন, আমরা সাহায্য করতে প্রস্তুত।', { skipQuickFollowup: true }); return;
     }
 
     const combinedExtra = [extraCtx.extraText, adPostCaption].filter(Boolean).join('\n');
@@ -1505,59 +1087,40 @@ async function processCustomerMessage(senderId, text, attachments = [], messageI
     if (!reply) throw new Error('AI returned empty response');
     reply = guardSingleProductReply(reply, customerText, id);
     if (reply.split('\n').some(core.isMediaOfferLine)) {
-      if (core.customerAskedMediaBefore(id) && !core.alreadyServedMedia(id) && await core.sendCurrentMedia(id)) return;
-      reply = reply.split('\n').filter(l => !core.isMediaOfferLine(l)).join('\n').trim() || 'এই পণ্যের ভিডিও বা ছবির লিংক বর্তমানে ক্যাটালগে নেই।';
+      const stripped = reply.split('\n').filter(l => !core.isMediaOfferLine(l)).join('\n').trim();
+      if (core.customerAskedMediaBefore(id) && !core.alreadyServedMedia(id)) {
+        if (stripped) await deliverAIReply(id, stripped);
+        if (await core.sendCurrentMedia(id)) return;
+      }
+      reply = stripped || 'এই পণ্যের ভিডিও বা ছবির লিংক বর্তমানে ক্যাটালগে নেই।';
     }
     if (reply.includes(HANDOVER_MARKER)) { await askHandoverConsent(id, 'AI requested human assistance', reply.replaceAll(HANDOVER_MARKER, '').trim()); return; }
     const previous = getPreviousAssistantReply(id, customerText);
     if (previous && normalizeText(previous) === normalizeText(reply)) reply = 'আগের উত্তরে বিষয়টি জানিয়েছি। এর বাইরে আর কোনো প্রশ্ন থাকলে নির্দ্বিধায় জিজ্ঞেস করতে পারেন 😊';
     if (!getTakeoverState(id)) {
-      const updatedTopic = core.getCurrentTopic(id);
-      const shouldSkipNudge = (hasIncomingImage && !updatedTopic.product) || !isSuggestionsEnabled();
-      const finalReply = shouldSkipNudge
-        ? limitToFiveLines(reply, 5)
-        : limitToFiveLines(aiHelper.appendSalesNudge(limitToFiveLines(reply), {
-            customerText, activeProduct: updatedTopic.product, activeCategory: updatedTopic.category || activeCat,
-            hasOrderDraft: Boolean(core.getOrderDraft(id)), customerState: customerRecord, allowSuggestions: isSuggestionsEnabled()
-          }), 7);
+      const updatedTopic = core.getCurrentTopic(id), shouldSkipNudge = (hasIncomingImage && !updatedTopic.product) || !isSuggestionsEnabled();
+      const finalReply = shouldSkipNudge ? limitToFiveLines(reply, 5) : limitToFiveLines(aiHelper.appendSalesNudge(limitToFiveLines(reply), { customerText, activeProduct: updatedTopic.product, activeCategory: updatedTopic.category || activeCat, hasOrderDraft: Boolean(core.getOrderDraft(id)), customerState: customerRecord, allowSuggestions: isSuggestionsEnabled() }), 7);
       if (!hasIncomingImage && customerText.length >= 4 && isCatalogGroundedReply(finalReply, products, faqs, catalogExtras, { isFreeDelivery: core.isFreeDeliveryProduct, product: updatedTopic.product })) {
-        customerRecord.lastAiTurn = {
-          question: customerText,
-          answer: finalReply,
-          productId: updatedTopic.product?.id ? String(updatedTopic.product.id) : null,
-          category: updatedTopic.category || activeCat || null,
-          tone,
-          at: Date.now()
-        };
+        customerRecord.lastAiTurn = { question: customerText, answer: finalReply, productId: updatedTopic.product?.id ? String(updatedTopic.product.id) : null, category: updatedTopic.category || activeCat || null, tone, at: Date.now() };
         saveStorage();
       }
       await deliverAIReply(id, finalReply);
       if (!hasIncomingImage) core.syncActiveProductFromReply(id, reply, { allowSwitch: false });
     }
   } catch (err) {
-    reportError(err, { senderId: id, stage: 'processCustomerMessage' });
-    recordFailure(id, customerText, err.message);
+    reportError(err, { senderId: id, stage: 'processCustomerMessage' }); recordFailure(id, customerText, err.message);
     if (getTakeoverState(id)) return;
-    const offlineReply = aiHelper.buildOfflineCatalogFallback({
-      text: customerText, products, activeProduct: core.findActiveProduct(id),
-      relevantProducts: core.findRelevantProducts(customerText), bestFaq: core.findBestFaqMatch(customerText, id),
-      delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct, allowSuggestions: isSuggestionsEnabled()
-    });
+    const offlineReply = aiHelper.buildOfflineCatalogFallback({ text: customerText, products, activeProduct: hasIncomingImage ? null : core.findActiveProduct(id), relevantProducts: hasIncomingImage ? [] : core.findRelevantProducts(customerText), bestFaq: hasIncomingImage ? null : core.findBestFaqMatch(customerText, id), delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct, allowSuggestions: isSuggestionsEnabled() });
     if (offlineReply) { await sendFacebookMessage(id, offlineReply); return; }
     await sendFacebookMessage(id, 'আমার প্রশ্নটা বুঝতে সমস্যা হচ্ছে, আমি কি আমাদের প্রতিনিধির কাছে প্রশ্নটা হস্তান্তর করবো? “হ্যাঁ” বা “না” লিখুন। সিদ্ধান্ত নিতে সমস্যা হলে সরাসরি কল করুন: ' + HELPLINE + '। WhatsApp: ' + WHATSAPP_NUMBER + '।', { skipQuickFollowup: true });
-    db.pendingHandover[id] = { reason: 'AI failed to answer; awaiting customer consent', createdAt: new Date().toISOString() };
-    saveStorage();
+    db.pendingHandover[id] = { reason: 'AI failed to answer; awaiting customer consent', createdAt: new Date().toISOString() }; saveStorage();
   }
 }
 
 async function handleAutoContactHandoverOrOrder(senderId, text, phone, address, messageId) {
-  const c = ensureCustomer(senderId);
-  const completeAddress = String(c.address || '').trim().length >= 10;
-  if (core.getOrderDraft(senderId)) return false;
-  if (!((c.phone && completeAddress && (phone || address)) || (AUTO_HANDOVER_ON_PHONE_ONLY && phone))) return false;
-  const both = Boolean(c.phone && completeAddress);
-  const topicProduct = core.findActiveProduct(senderId);
-  const recentOrder = c.lastOrderAt && Date.now() - new Date(c.lastOrderAt).getTime() < 10 * 60 * 1000;
+  const c = ensureCustomer(senderId), completeAddress = String(c.address || '').trim().length >= 10;
+  if (core.getOrderDraft(senderId) || !((c.phone && completeAddress && (phone || address)) || (AUTO_HANDOVER_ON_PHONE_ONLY && phone))) return false;
+  const both = Boolean(c.phone && completeAddress), topicProduct = core.findActiveProduct(senderId), recentOrder = c.lastOrderAt && Date.now() - new Date(c.lastOrderAt).getTime() < 10 * 60 * 1000;
   if (both && topicProduct && !recentOrder && String(topicProduct.stockStatus || '').toUpperCase() !== 'OUT_OF_STOCK') {
     const q = extractQuantity(text, topicProduct);
     await core.finalizeOrder(senderId, { phone: c.phone, address: c.address, quantity: (q && q <= MAX_ORDER_QTY) ? q : 1, color: c.preferredColor || null, notes: [text] }, topicProduct, text, messageId || null);
@@ -1571,16 +1134,12 @@ async function handleAutoContactHandoverOrOrder(senderId, text, phone, address, 
 
 async function handleIncomingMessage({ senderId, text: rawText, attachments, messageId, receivedAt, extraCtx = {}, skipBatchWait = false }) {
   if (messageId && db.messages.some(m => m.messageId === messageId)) return;
-  if (rawText && !(attachments || []).length && /^\s*[.\/!#\u0964]/.test(String(rawText))) {
-    try { if (await core.handleAdminChatCommand(senderId, rawText)) return; } catch (err) { console.error('[ChatControl] Admin command failed:', err.message); }
-  }
+  if (rawText && !(attachments || []).length && /^\s*[.\/!#\u0964]/.test(String(rawText))) { try { if (await core.handleAdminChatCommand(senderId, rawText)) return; } catch (err) { console.error('[ChatControl] Admin command failed:', err.message); } }
   let text = rawText, isVoice = false, voiceFailed = false;
   const audio = (attachments || []).find(a => a.type === 'audio' && a.payload?.url);
   if (audio && !text && !getTakeoverState(senderId)) {
-    try {
-      const tr = await svc.transcribeAudio(audio.payload.url, { sttProvider: STT_PROVIDER, openAiKey: OPENAI_API_KEY, maxAttachmentBytes: MAX_ATTACHMENT_BYTES, callOpenRouter, voiceModel: VOICE_MODEL, transcriptionMaxTokens: TRANSCRIPTION_MAX_TOKENS });
-      if (tr) { text = tr; isVoice = true; } else voiceFailed = true;
-    } catch (e) { console.error('[VOICE] Transcription failed:', e.message); voiceFailed = true; }
+    try { const tr = await svc.transcribeAudio(audio.payload.url, { sttProvider: STT_PROVIDER, openAiKey: OPENAI_API_KEY, maxAttachmentBytes: MAX_ATTACHMENT_BYTES, callOpenRouter, voiceModel: VOICE_MODEL, transcriptionMaxTokens: TRANSCRIPTION_MAX_TOKENS }); if (tr) { text = tr; isVoice = true; } else voiceFailed = true; }
+    catch (e) { console.error('[VOICE] Transcription failed:', e.message); voiceFailed = true; }
   }
   const now = new Date().toISOString(), paused = getTakeoverState(senderId);
   appendHistory(senderId, 'user', text || ((attachments || []).some(a => a.type === 'image' && !aiHelper.isStickerAttachment(a)) ? '[ছবি পাঠানো হয়েছে; বর্ণনা অপেক্ষমাণ]' : '[Media File]'));
@@ -1588,30 +1147,18 @@ async function handleIncomingMessage({ senderId, text: rawText, attachments, mes
   const c = ensureCustomer(senderId);
   c.messageCount = (c.messageCount || 0) + 1; c.lastActive = now; c.lastCustomerMessageAt = now; c.lastMessageId = messageId || null; c.lastMessageText = text || '[Media]';
   c.quickFollowupSentForTurn = false; c.endedConversation = false;
-  cancelQuickFollowup(senderId);
+  cancelQuickFollowup(senderId); cancelMediaReturnFollowup(senderId);
   const realImgs = (attachments || []).filter(x => x.type === 'image' && x.payload?.url && !aiHelper.isStickerAttachment(x));
   if (realImgs.length) { c.lastImageUrl = realImgs[0].payload.url; c.lastImageProductId = null; c.lastImageReceivedAt = Date.now(); }
   if (extraCtx.extraText) updateCustomerMemory(senderId, extraCtx.extraText);
   if (text) { c.voiceFailures = 0; updateCustomerMemory(senderId, text); }
 
   const command = normalizeText(text).replace(/\s+/g, '');
-  if (['.human', '.stop', '.pause'].includes(command)) {
-    await setTakeoverState(senderId, true, 'Chat command ' + command);
-    await sendFacebookMessage(senderId, 'Human takeover চালু হয়েছে। এখন প্রতিনিধি কথোপকথন পরিচালনা করবেন। AI আবার চালু করতে অ্যাডমিন চ্যাট থেকে .ai লিখুন।', { skipQuickFollowup: true });
-    return;
-  }
-  if (['.ai', '.resume'].includes(command)) {
-    await sendFacebookMessage(senderId, getTakeoverState(senderId) ? 'এই কথোপকথনে Human takeover চালু আছে। AI চালু করতে আমাদের প্রতিনিধি অ্যাডমিন চ্যাট থেকে .ai কমান্ড দেবেন।' : 'AI চ্যাটবট চালু আছে। কীভাবে সাহায্য করতে পারি?');
-    return;
-  }
+  if (['.human', '.stop', '.pause'].includes(command)) { await setTakeoverState(senderId, true, 'Chat command ' + command); await sendFacebookMessage(senderId, 'Human takeover চালু হয়েছে। এখন প্রতিনিধি কথোপকথন পরিচালনা করবেন। AI আবার চালু করতে অ্যাডমিন চ্যাট থেকে .ai লিখুন।', { skipQuickFollowup: true }); return; }
+  if (['.ai', '.resume'].includes(command)) { await sendFacebookMessage(senderId, getTakeoverState(senderId) ? 'এই কথোপকথনে Human takeover চালু আছে। AI চালু করতে আমাদের প্রতিনিধি অ্যাডমিন চ্যাট থেকে .ai কমান্ড দেবেন।' : 'AI চ্যাটবট চালু আছে। কীভাবে সাহায্য করতে পারি?'); return; }
   const phone = extractPhone(text), address = extractAddress(text);
   if (phone) c.phone = phone; if (address) c.address = address;
-  if (phone || address) {
-    const mem = getCustomerMemory(senderId);
-    if (phone) addUniqueMemoryItem(mem.facts, 'ফোন: ' + phone);
-    if (address) addUniqueMemoryItem(mem.facts, 'ঠিকানা: ' + address);
-    mem.updatedAt = new Date().toISOString();
-  }
+  if (phone || address) { const mem = getCustomerMemory(senderId); if (phone) addUniqueMemoryItem(mem.facts, 'ফোন: ' + phone); if (address) addUniqueMemoryItem(mem.facts, 'ঠিকানা: ' + address); mem.updatedAt = new Date().toISOString(); }
   if (!paused && !core.customerHasOrder(senderId)) core.scheduleFollowup(senderId, Date.now()); else core.cancelFollowup(senderId);
   saveStorage();
   if (paused || !inRollout(senderId)) return;
@@ -1619,7 +1166,6 @@ async function handleIncomingMessage({ senderId, text: rawText, attachments, mes
   if (!skipBatchWait) await waitBeforeReply(senderId, receivedAt);
   if (getTakeoverState(senderId)) return;
   if (!c.introSent) { c.introSent = true; saveStorage(); }
-
   if (await handleAutoContactHandoverOrOrder(senderId, text, phone, address, messageId)) return;
   if (voiceFailed) {
     c.voiceFailures = (c.voiceFailures || 0) + 1; saveStorage();
@@ -1630,8 +1176,7 @@ async function handleIncomingMessage({ senderId, text: rawText, attachments, mes
   if (/(?:আমি\s*কল\s*করছি|কল\s*করতে\s*চাই|call me|calling you|i want to call|কল\s*(?:দিন|দেন|করুন)|ফোন\s*(?:দিন|দেন|করুন))/i.test(text)) {
     const pauseOpts = HUMAN_REPLY_PAUSE_MS > 0 ? { expiresInMs: HUMAN_REPLY_PAUSE_MS } : {};
     await setTakeoverState(senderId, true, 'Customer initiated/asked for a call', pauseOpts);
-    await sendFacebookMessage(senderId, 'আপনার জন্য Human takeover চালু করা হয়েছে। দ্রুত সহায়তার জন্য সরাসরি কল করুন: ' + HELPLINE, { skipQuickFollowup: true });
-    return;
+    await sendFacebookMessage(senderId, 'আপনার জন্য Human takeover চালু করা হয়েছে। দ্রুত সহায়তার জন্য সরাসরি কল করুন: ' + HELPLINE, { skipQuickFollowup: true }); return;
   }
   if (/^(?:প্রতিনিধি|human|agent|human agent|কাস্টমার কেয়ার|customer care|real person)$/i.test(normalizeText(text)) || /প্রতিনিধি(?:র|কে)?\s*(?:সাথে|সঙ্গে)?\s*(?:কথা|যোগাযোগ)|প্রতিনিধি\s*(?:চাই|দিন|দেন|লাগবে)|(?:talk|speak|connect|chat)\s*(?:to|with)\s*(?:a\s*)?(?:human|agent|representative)/i.test(normalizeText(text))) {
     await transferToHuman(senderId, 'Customer asked for a human representative'); return;
@@ -1640,86 +1185,42 @@ async function handleIncomingMessage({ senderId, text: rawText, attachments, mes
   await processCustomerMessage(senderId, text, attachments, messageId || null, extraCtx);
 }
 
-// -----------------------------------------------------------------------------
-// Facebook Post Comment Private Reply Handler
-// -----------------------------------------------------------------------------
 async function fetchPostCaption(postId) {
-  const key = String(postId || '').trim();
-  if (!key || !PAGE_ACCESS_TOKEN) return '';
-  const cached = postCaptionCache.get(key);
-  if (cached && Date.now() - cached.at < 30 * 60 * 1000) return cached.text;
+  const key = String(postId || '').trim(); if (!key || !PAGE_ACCESS_TOKEN) return '';
+  const cached = postCaptionCache.get(key); if (cached && Date.now() - cached.at < 30 * 60 * 1000) return cached.text;
   try {
-    const r = await axios.get('https://graph.facebook.com/' + GRAPH_API_VERSION + '/' + encodeURIComponent(key), {
-      params: { fields: 'message,story', access_token: PAGE_ACCESS_TOKEN },
-      timeout: 2500
-    });
+    const r = await axios.get('https://graph.facebook.com/' + GRAPH_API_VERSION + '/' + encodeURIComponent(key), { params: { fields: 'message,story', access_token: PAGE_ACCESS_TOKEN }, timeout: 2500 });
     const text = String(r.data?.message || r.data?.story || '').trim().slice(0, 600);
-    postCaptionCache.set(key, { text, at: Date.now() });
-    return text;
+    postCaptionCache.set(key, { text, at: Date.now() }); return text;
   } catch (_) { return ''; }
 }
 
 async function handleFeedComment(pageId, value) {
   if (!AUTO_REPLY_COMMENTS || db.isGlobalPaused) return;
-  const commentId = String(value?.comment_id || '').trim();
-  const commentText = String(value?.message || '').normalize('NFKC').trim();
-  const fromId = String(value?.from?.id || '').trim();
-  if (!commentId || !commentText || (pageId && fromId === String(pageId))) return;
-  if (!(await claimMessageId('comment_' + commentId))) return;
-
-  const postCaption = value.post_id ? await fetchPostCaption(value.post_id) : '';
-  const contextText = [postCaption, commentText].filter(Boolean).join('\n');
+  const commentId = String(value?.comment_id || '').trim(), commentText = String(value?.message || '').normalize('NFKC').trim(), fromId = String(value?.from?.id || '').trim();
+  if (!commentId || !commentText || (pageId && fromId === String(pageId)) || !(await claimMessageId('comment_' + commentId))) return;
+  const postCaption = value.post_id ? await fetchPostCaption(value.post_id) : '', contextText = [postCaption, commentText].filter(Boolean).join('\n');
   let product = core.findExactProduct(contextText);
-  if (!product) {
-    const cats = detectCategoryKeys(contextText);
-    if (cats.length === 1) {
-      const catProds = products.filter(p => getProductCategoryKey(p) === cats[0]);
-      if (catProds.length === 1) product = catProds[0];
-    }
-  }
+  if (!product) { const cats = detectCategoryKeys(contextText); if (cats.length === 1) { const cp = products.filter(p => getProductCategoryKey(p) === cats[0]); if (cp.length === 1) product = cp[0]; } }
   const prodCat = product ? getProductCategoryKey(product) : (detectCategoryKeys(contextText)[0] || null);
-
   let reply = '';
   const outReq = detectOutOfCatalogProductRequest(commentText, products, faqs);
-  if (outReq) {
-    reply = buildOutOfCatalogTextReply(outReq.requestedItem, detectCustomerTone(commentText));
-  } else if (isVehicleHeadlightFitmentInquiry(commentText, contextText, prodCat)) {
+  if (outReq) reply = buildOutOfCatalogTextReply(outReq.requestedItem, detectCustomerTone(commentText));
+  else if (isVehicleHeadlightFitmentInquiry(commentText, contextText, prodCat)) {
     const incomp = findIncompatibleHeadlightBike(commentText);
-    if (incomp) {
-      reply = buildIncompatibleHeadlightReply(incomp, { allowSuggestions: isSuggestionsEnabled(), products });
-    } else {
-      const row = findVehicleCompatibility(commentText);
-      reply = row ? buildVehicleFitmentReply(row) : svc.VEHICLE_FITMENT_HANDOFF_REPLY;
-      if (product) reply += '\n\n' + getPriceReply(product);
-    }
-  } else if (isPriceBargainObjection(commentText)) {
-    reply = buildPriceBargainReply(detectCustomerTone(commentText));
-  } else if (/(?:ডেলিভারি|ডিলিভারি|কুরিয়ার)\s*(?:চার্জ|খরচ|কত|কতো)|ফ্রি\s*(?:হোম\s*)?ডেলিভারি|delivery\s*charge|free\s*(?:home\s*)?delivery/i.test(commentText)) {
-    reply = core.buildDynamicDeliveryReply(product, commentText);
-  } else if (isPriceQuestion(commentText) && product) {
-    reply = getPriceReply(product) || (product.name + '-এর দাম ' + product.price + ' টাকা।');
-  } else {
-    const faq = core.findBestFaqMatch(commentText, null);
-    if (faq?.answer) reply = String(faq.answer).replace(/https?:\/\/(?:www\.)?impotech\.shop[^\s]*/gi, 'এই ইনবক্সে').trim();
-  }
-
+    if (incomp) reply = buildIncompatibleHeadlightReply(incomp, { allowSuggestions: isSuggestionsEnabled(), products });
+    else { const row = findVehicleCompatibility(commentText); reply = row ? buildVehicleFitmentReply(row) : svc.VEHICLE_FITMENT_HANDOFF_REPLY; if (product) reply += '\n\n' + getPriceReply(product); }
+  } else if (isPriceBargainObjection(commentText)) reply = buildPriceBargainReply(detectCustomerTone(commentText));
+  else if (/(?:ডেলিভারি|ডিলিভারি|কুরিয়ার)\s*(?:চার্জ|খরচ|কত|কতো)|(?:ডেলিভারি|delivery)\s*(?:কি\s*)?(?:ফ্রি|ফ্রী|free)|ফ্রি\s*(?:হোম\s*)?ডেলিভারি|delivery\s*charge|free\s*(?:home\s*)?delivery/i.test(commentText)) reply = core.buildDynamicDeliveryReply(product, commentText);
+  else if (isPriceQuestion(commentText) && product) reply = getPriceReply(product) || (product.name + '-এর দাম ' + product.price + ' টাকা।');
+  else { const faq = core.findBestFaqMatch(commentText, null); if (faq?.answer) reply = String(faq.answer).replace(/https?:\/\/(?:www\.)?impotech\.shop[^\s]*/gi, 'এই ইনবক্সে').trim(); }
   if (!reply && OPENROUTER_API_KEY) {
-    const catalogChoicesText = JSON.stringify(aiHelper.buildCatalogChoicesForAI(products, product, prodCat, {
-      delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct, isUniversal: p => isProductUniversalFitment(p, faqs)
-    }));
-    const sys = 'আপনি ImpoTech BD-এর সেলস অ্যাসিস্ট্যান্ট। গ্রাহক পোস্টে কমেন্ট করেছেন। উত্তর সর্বোচ্চ ৪টি ছোট লাইনে দিন, কোনো ওয়েবসাইট লিংক দেবেন না। দাম বললে LIVE ক্যাটালগের price ও freeDelivery অনুযায়ী ডেলিভারি চার্জ ও মোট দাম উল্লেখ করবেন। পোস্টের পণ্যের বাইরে অন্য কোনো পণ্য কখনোই সাজেস্ট করবেন না।\n' + buildLivePricingPromptBlock() + '\nপোস্টের লেখা: ' + (postCaption || 'অজানা') + '\nক্যাটালগ: ' + catalogChoicesText;
-    try {
-      const raw = await callOpenRouter([{ role: 'system', content: sys }, { role: 'user', content: commentText }], TEXT_MODEL, { maxTokens: 500, temperature: 0.1 });
-      const parsed = extractStructuredObject(raw);
-      reply = stripMessengerMarkdown(String(parsed?.reply || raw).trim());
-    } catch (_) {}
+    const catalogChoicesText = JSON.stringify(aiHelper.buildCatalogChoicesForAI(products, product, prodCat, { delivery: catalogExtras?.delivery || {}, isFreeDelivery: core.isFreeDeliveryProduct, isUniversal: p => isProductUniversalFitment(p, faqs) }));
+    const sys = 'আপনি ImpoTech BD-এর সেলস অ্যাসিস্ট্যান্ট। গ্রাহক পোস্টে কমেন্ট করেছেন। উত্তর সর্বোচ্চ ৪টি ছোট লাইনে দিন, কোনো ওয়েবসাইট লিংক দেবেন না। দাম বললে LIVE ক্যাটালগের price ও freeDelivery অনুযায়ী ডেলিভারি চার্জ ও মোট দাম উল্লেখ করবেন। পোস্টের পণ্যের বাইরে অন্য কোনো পণ্য সাজেস্ট করবেন না।\n' + buildLivePricingPromptBlock() + '\nপোস্টের লেখা: ' + (postCaption || 'অজানা') + '\nক্যাটালগ: ' + catalogChoicesText;
+    try { const raw = await callOpenRouter([{ role: 'system', content: sys }, { role: 'user', content: commentText }], TEXT_MODEL, { maxTokens: 500, temperature: 0.1 }); const parsed = extractStructuredObject(raw); reply = stripMessengerMarkdown(String(parsed?.reply || raw).trim()); } catch (_) {}
   }
-  if (!reply && product) {
-    reply = getPriceReply(product);
-  }
-  if (reply) {
-    await sendFacebookMessage(null, limitToFiveLines(reply, 6), { commentId, skipQuickFollowup: true });
-  }
+  if (!reply && product) reply = getPriceReply(product);
+  if (reply) await sendFacebookMessage(null, limitToFiveLines(reply, 6), { commentId, skipQuickFollowup: true });
 }
 
 const messageBatcher = aiHelper.createMessageBatcher({
@@ -1728,59 +1229,38 @@ const messageBatcher = aiHelper.createMessageBatcher({
   onFlush: (senderId, items) => {
     enqueueCustomerTask(senderId, async () => {
       if (items.length === 1) return handleIncomingMessage({ ...items[0], skipBatchWait: true });
-      const processed = [];
-      let phoneAny = null, addressAny = null;
+      const processed = []; let phoneAny = null, addressAny = null;
       const mergedExtraTexts = [], mergedUrls = [], mergedExtraImgs = [], mergedPostIds = [];
       for (const item of items) {
         let txt = item.text, isVoice = false;
         const audio = (item.attachments || []).find(a => a.type === 'audio' && a.payload?.url);
-        if (audio && !txt && !getTakeoverState(senderId)) {
-          try { const tr = await svc.transcribeAudio(audio.payload.url, { sttProvider: STT_PROVIDER, openAiKey: OPENAI_API_KEY, maxAttachmentBytes: MAX_ATTACHMENT_BYTES, callOpenRouter, voiceModel: VOICE_MODEL, transcriptionMaxTokens: TRANSCRIPTION_MAX_TOKENS }); if (tr) { txt = tr; isVoice = true; } } catch (_) {}
-        }
+        if (audio && !txt && !getTakeoverState(senderId)) { try { const tr = await svc.transcribeAudio(audio.payload.url, { sttProvider: STT_PROVIDER, openAiKey: OPENAI_API_KEY, maxAttachmentBytes: MAX_ATTACHMENT_BYTES, callOpenRouter, voiceModel: VOICE_MODEL, transcriptionMaxTokens: TRANSCRIPTION_MAX_TOKENS }); if (tr) { txt = tr; isVoice = true; } } catch (_) {} }
         const nowIso = new Date().toISOString();
         appendHistory(senderId, 'user', txt || ((item.attachments || []).some(a => a.type === 'image' && !aiHelper.isStickerAttachment(a)) ? '[ছবি পাঠানো হয়েছে; বর্ণনা অপেক্ষমাণ]' : '[Media File]'));
         addStoredMessage({ id: 'msg_' + crypto.randomUUID(), senderId, sender: 'customer', text: txt ? (isVoice ? ('🎤 ' + txt) : txt) : ('[Media: ' + (item.attachments?.[0]?.type || 'file') + ']'), timestamp: nowIso, messageId: item.messageId || null });
         const cust = ensureCustomer(senderId);
-        cust.messageCount = (cust.messageCount || 0) + 1; cust.lastActive = nowIso; cust.lastCustomerMessageAt = nowIso;
-        cust.lastMessageId = item.messageId || null; cust.lastMessageText = txt || '[Media]';
+        cust.messageCount = (cust.messageCount || 0) + 1; cust.lastActive = nowIso; cust.lastCustomerMessageAt = nowIso; cust.lastMessageId = item.messageId || null; cust.lastMessageText = txt || '[Media]';
         cust.quickFollowupSentForTurn = false; cust.endedConversation = false;
-        cancelQuickFollowup(senderId);
+        cancelQuickFollowup(senderId); cancelMediaReturnFollowup(senderId);
         if (item.extraCtx?.extraText) { mergedExtraTexts.push(item.extraCtx.extraText); updateCustomerMemory(senderId, item.extraCtx.extraText); }
         if (item.extraCtx?.urls?.length) mergedUrls.push(...item.extraCtx.urls);
         if (item.extraCtx?.postIds?.length) mergedPostIds.push(...item.extraCtx.postIds);
         if (item.extraCtx?.extraImages?.length) mergedExtraImgs.push(...item.extraCtx.extraImages);
-        if (txt) {
-          cust.voiceFailures = 0; updateCustomerMemory(senderId, txt);
-          const p = extractPhone(txt), a = extractAddress(txt);
-          if (p) { cust.phone = p; phoneAny = p; }
-          if (a) { cust.address = a; addressAny = a; }
-        }
+        if (txt) { cust.voiceFailures = 0; updateCustomerMemory(senderId, txt); const p = extractPhone(txt), a = extractAddress(txt); if (p) { cust.phone = p; phoneAny = p; } if (a) { cust.address = a; addressAny = a; } }
         const imgs = (item.attachments || []).filter(x => x.type === 'image' && x.payload?.url && !aiHelper.isStickerAttachment(x));
         if (imgs.length) { cust.lastImageUrl = imgs[0].payload.url; cust.lastImageProductId = null; cust.lastImageReceivedAt = Date.now(); }
         processed.push({ ...item, text: txt });
       }
       saveStorage();
       if (getTakeoverState(senderId) || !inRollout(senderId)) return;
-      const combinedText = processed.map(x => x.text).filter(Boolean).join('\n');
-      const combinedAttachments = [...processed.flatMap(x => x.attachments || []), ...mergedExtraImgs];
-      const lastItem = processed[processed.length - 1];
+      const combinedText = processed.map(x => x.text).filter(Boolean).join('\n'), combinedAttachments = [...processed.flatMap(x => x.attachments || []), ...mergedExtraImgs], lastItem = processed[processed.length - 1];
       if (await handleAutoContactHandoverOrOrder(senderId, combinedText, phoneAny, addressAny, lastItem.messageId || null)) return;
-      if (!combinedText && combinedAttachments.some(a => a.type === 'audio')) {
-        await sendFacebookMessage(senderId, 'দুঃখিত, আপনার ভয়েস মেসেজটি স্পষ্ট বুঝতে পারিনি। অনুগ্রহ করে আবার পাঠান অথবা লিখে জানান।');
-        return;
-      }
-      await processCustomerMessage(senderId, combinedText, combinedAttachments, lastItem.messageId || null, {
-        extraText: [...new Set(mergedExtraTexts)].join('\n'),
-        urls: [...new Set(mergedUrls)],
-        postIds: [...new Set(mergedPostIds)]
-      });
+      if (!combinedText && combinedAttachments.some(a => a.type === 'audio')) { await sendFacebookMessage(senderId, 'দুঃখিত, আপনার ভয়েস মেসেজটি স্পষ্ট বুঝতে পারিনি। অনুগ্রহ করে আবার পাঠান অথবা লিখে জানান।'); return; }
+      await processCustomerMessage(senderId, combinedText, combinedAttachments, lastItem.messageId || null, { extraText: [...new Set(mergedExtraTexts)].join('\n'), urls: [...new Set(mergedUrls)], postIds: [...new Set(mergedPostIds)] });
     });
   }
 });
 
-// -----------------------------------------------------------------------------
-// Webhook & Admin Routes
-// -----------------------------------------------------------------------------
 function verifyMetaSignature(req) {
   if (!APP_SECRET) return true;
   const sig = String(req.get('x-hub-signature-256') || '');
@@ -1792,8 +1272,7 @@ function verifyMetaSignature(req) {
 
 app.get('/webhook', (req, res) => {
   const mode = req.query['hub.mode'], token = req.query['hub.verify_token'], challenge = req.query['hub.challenge'];
-  if (mode === 'subscribe' && VERIFY_TOKEN && token === VERIFY_TOKEN) return res.status(200).send(challenge);
-  return res.sendStatus(403);
+  return (mode === 'subscribe' && VERIFY_TOKEN && token === VERIFY_TOKEN) ? res.status(200).send(challenge) : res.sendStatus(403);
 });
 app.post('/webhook', async (req, res) => {
   if (!verifyMetaSignature(req)) return res.sendStatus(403);
@@ -1815,36 +1294,24 @@ app.post('/webhook', async (req, res) => {
           enqueueCustomerTask(senderId, async () => { await waitBeforeReply(senderId, receivedAt); await sendFacebookMessage(senderId, 'আপনার কলের অনুরোধের জন্য Human takeover চালু করা হয়েছে। দ্রুত সহায়তার জন্য সরাসরি কল করুন: ' + HELPLINE, { skipQuickFollowup: true }); });
           continue;
         }
-        if (event.referral && !message && senderId) {
-          const refCtx = extractAttachmentAndReferralContext(event, {});
-          if (refCtx.extraText) updateCustomerMemory(senderId, refCtx.extraText);
-          continue;
-        }
+        if (event.referral && !message && senderId) { const refCtx = extractAttachmentAndReferralContext(event, {}); if (refCtx.extraText) updateCustomerMemory(senderId, refCtx.extraText); continue; }
         if (event.postback && senderId) {
-          cancelQuickFollowup(senderId);
+          cancelQuickFollowup(senderId); cancelMediaReturnFollowup(senderId);
           const command = String(event.postback.payload || '').trim().toUpperCase();
           if (command === 'HANDOVER_YES') { enqueueCustomerTask(senderId, async () => { await waitBeforeReply(senderId, receivedAt); await transferToHuman(senderId, 'Customer consented via postback'); }); continue; }
           if (command === 'HANDOVER_NO') { enqueueCustomerTask(senderId, async () => { delete db.pendingHandover[String(senderId)]; saveStorage(); await waitBeforeReply(senderId, receivedAt); await sendFacebookMessage(senderId, 'ঠিক আছে, AI সহায়তা চালু থাকছে।'); }); continue; }
-          const refCtx = extractAttachmentAndReferralContext(event, {});
-          const buttonText = String(event.postback.title || event.postback.payload || '').normalize('NFKC').trim();
+          const refCtx = extractAttachmentAndReferralContext(event, {}), buttonText = String(event.postback.title || event.postback.payload || '').normalize('NFKC').trim();
           if (buttonText) messageBatcher.add(senderId, { senderId, text: buttonText, attachments: refCtx.extraImages, messageId: null, receivedAt, extraCtx: refCtx });
           continue;
         }
-        if (!message || message.is_echo || !senderId) continue;
-        if (messageId && !(await claimMessageId(messageId))) continue;
-
+        if (!message || message.is_echo || !senderId || (messageId && !(await claimMessageId(messageId)))) continue;
         const text = String(message.text || message.quick_reply?.payload || '').normalize('NFKC').trim();
-        const extraCtx = extractAttachmentAndReferralContext(event, message);
-        const rawAttachments = message.attachments || [];
+        const extraCtx = extractAttachmentAndReferralContext(event, message), rawAttachments = message.attachments || [];
         const hasRealImage = rawAttachments.some(a => a.type === 'image' && a.payload?.url);
         const attachments = (!hasRealImage && extraCtx.extraImages.length) ? [...rawAttachments, ...extraCtx.extraImages] : rawAttachments;
-
         core.noteQueuedCustomerText(senderId, text, receivedAt);
-        if (text && !attachments.length && /^\s*[.\/!#\u0964]/.test(text)) {
-          enqueueCustomerTask(senderId, () => handleIncomingMessage({ senderId, text, attachments, messageId, receivedAt, extraCtx, skipBatchWait: true }));
-        } else {
-          messageBatcher.add(senderId, { senderId, text, attachments, messageId, receivedAt, extraCtx });
-        }
+        if (text && !attachments.length && /^\s*[.\/!#\u0964]/.test(text)) enqueueCustomerTask(senderId, () => handleIncomingMessage({ senderId, text, attachments, messageId, receivedAt, extraCtx, skipBatchWait: true }));
+        else messageBatcher.add(senderId, { senderId, text, attachments, messageId, receivedAt, extraCtx });
       }
     }
   } catch (err) { console.error('[Webhook] Processing error:', err.message); }
@@ -1853,8 +1320,7 @@ app.post('/webhook', async (req, res) => {
 async function runEvalCases(cases) {
   const results = [];
   for (const c of cases.slice(0, 100)) {
-    const id = 'eval_' + crypto.randomUUID().slice(0, 8), turns = Array.isArray(c.turns) ? c.turns.map(String) : [String(c.text || '')], prev = evalCapture;
-    evalCapture = [];
+    const id = 'eval_' + crypto.randomUUID().slice(0, 8), turns = Array.isArray(c.turns) ? c.turns.map(String) : [String(c.text || '')], prev = evalCapture; evalCapture = [];
     try {
       for (const t of turns) await processCustomerMessage(id, t, [], null);
       const out = evalCapture.map(x => x.text).join('\n');
@@ -1867,28 +1333,17 @@ async function runEvalCases(cases) {
 
 const routes = initRoutesAndCatalog(app, {
   config: sharedConfig,
-  getProducts: () => products, setProducts: v => { products = v; },
-  getFaqs: () => faqs, setFaqs: v => { faqs = v; },
-  getCatalogExtras: () => catalogExtras, setCatalogExtras: v => { catalogExtras = v; },
-  getCatalogMeta: () => catalogMeta, setCatalogMeta: v => { catalogMeta = v; },
-  getCatalogDirty: () => catalogDirty, setCatalogDirty: v => { catalogDirty = v; },
-  getDb: () => db, getPool: () => pool, saveStorage,
-  getTakeoverState, setTakeoverState, setGlobalAiPause: core.setGlobalAiPause,
-  cancelFollowup: core.cancelFollowup, customerHasOrder: core.customerHasOrder,
-  findActiveProduct: core.findActiveProduct, getActiveCategory: core.getActiveCategory,
-  getCurrentTopic: core.getCurrentTopic, getCustomerMemory,
-  getProductMediaUrls: core.getProductMediaUrls, getHistory, sendFacebookMessage,
-  isDraftMode, isSelfLearningEnabled, isSuggestionsEnabled, getRolloutPercent, runEvalCases,
-  repairCustomerTopicsFromCatalog,
-  pruneStaleLearnedExamples: core.pruneStaleLearnedExamples,
-  learnFromInteraction: core.learnFromInteraction,
-  learnFromAdminReply: core.learnFromAdminReply
+  getProducts: () => products, setProducts: v => { products = v; }, getFaqs: () => faqs, setFaqs: v => { faqs = v; },
+  getCatalogExtras: () => catalogExtras, setCatalogExtras: v => { catalogExtras = v; }, getCatalogMeta: () => catalogMeta, setCatalogMeta: v => { catalogMeta = v; },
+  getCatalogDirty: () => catalogDirty, setCatalogDirty: v => { catalogDirty = v; }, getDb: () => db, getPool: () => pool, saveStorage,
+  getTakeoverState, setTakeoverState, setGlobalAiPause: core.setGlobalAiPause, cancelFollowup: core.cancelFollowup, customerHasOrder: core.customerHasOrder,
+  findActiveProduct: core.findActiveProduct, getActiveCategory: core.getActiveCategory, getCurrentTopic: core.getCurrentTopic, getCustomerMemory,
+  getProductMediaUrls: core.getProductMediaUrls, getHistory, sendFacebookMessage, isDraftMode, isSelfLearningEnabled, isSuggestionsEnabled,
+  getRolloutPercent, runEvalCases, repairCustomerTopicsFromCatalog, pruneStaleLearnedExamples: core.pruneStaleLearnedExamples,
+  learnFromInteraction: core.learnFromInteraction, learnFromAdminReply: core.learnFromAdminReply
 });
 routes.loadLocalCatalog();
 
-// -----------------------------------------------------------------------------
-// Startup & Intervals
-// -----------------------------------------------------------------------------
 async function initOptionalServices() {
   if (SENTRY_DSN) { try { sentry = require('@sentry/node'); sentry.init({ dsn: SENTRY_DSN, tracesSampleRate: 0 }); } catch (_) { sentry = null; } }
   if (REDIS_URL) { try { const Redis = require('ioredis'); redisClient = new Redis(REDIS_URL, { maxRetriesPerRequest: 2, enableOfflineQueue: false }); } catch (_) { redisClient = null; } }
@@ -1900,19 +1355,15 @@ async function initDatabaseWithRetry() {
   }
 }
 async function startServer() {
-  await initDatabaseWithRetry();
-  await initOptionalServices();
+  await initDatabaseWithRetry(); await initOptionalServices();
   chatControlStats.webhookSubscription = await routes.ensureMessengerWebhookSubscriptions();
-  routes.loadLocalCatalog();
-  await routes.pullCatalogFromGitHub(true);
-  const repaired = repairCustomerTopicsFromCatalog();
-  const pruned = core.pruneStaleLearnedExamples();
+  routes.loadLocalCatalog(); await routes.pullCatalogFromGitHub(true);
+  const repaired = repairCustomerTopicsFromCatalog(), pruned = core.pruneStaleLearnedExamples();
   if (repaired || pruned) console.log(`[SELF-HEAL] Repaired ${repaired} customer topics, pruned ${pruned} stale learned examples`);
-  core.restoreFollowupTasks();
-  restoreQuickFollowups();
+  core.restoreFollowupTasks(); restoreQuickFollowups(); restoreMediaReturnFollowups();
   app.listen(PORT, '0.0.0.0', () => {
     console.log('[SERVER] ImpoTech Master Bot running on port ' + PORT);
-    console.log('[CATALOG] ' + products.length + ' products, ' + faqs.length + ' FAQs; humanPauseDays=' + Math.round(HUMAN_REPLY_PAUSE_MS / 86400000) + '; suggestions=' + isSuggestionsEnabled() + '; quickFollowup=' + Math.round(QUICK_FOLLOWUP_DELAY_MS / 60000) + 'm+' + Math.round(SECOND_FOLLOWUP_DELAY_MS / 60000) + 'm');
+    console.log('[CATALOG] ' + products.length + ' products, ' + faqs.length + ' FAQs; humanPauseDays=' + Math.round(HUMAN_REPLY_PAUSE_MS / 86400000) + '; suggestions=' + isSuggestionsEnabled() + '; mediaReturn=' + Math.round(MEDIA_RETURN_FOLLOWUP_MS / 1000) + 's; quickFollowup=' + Math.round(QUICK_FOLLOWUP_DELAY_MS / 60000) + 'm+' + Math.round(SECOND_FOLLOWUP_DELAY_MS / 60000) + 'm');
     routes.startCatalogAutoRefresh();
   });
 }
@@ -1921,6 +1372,7 @@ setInterval(() => { const cutoff = Date.now() - DUPLICATE_WINDOW_MS; for (const 
 setInterval(() => {
   for (const [id, task] of Object.entries(db.scheduledFollowups)) { if (!task || task.status !== 'PENDING') continue; if (getTakeoverState(id) || core.customerHasOrder(id)) { core.cancelFollowup(id); continue; } if (!followupTimers.has(id)) core.armFollowupTimer(id); }
   for (const [id, task] of Object.entries(db.quickFollowups || {})) { if (!task || task.status !== 'PENDING') continue; if (getTakeoverState(id) || core.customerHasOrder(id)) { cancelQuickFollowup(id); continue; } if (!quickFollowupTimers.has(id)) armQuickFollowupTimer(id); }
+  for (const [id, task] of Object.entries(db.mediaReturnFollowups || {})) { if (!task || task.status !== 'PENDING') continue; if (getTakeoverState(id) || core.customerHasOrder(id)) { cancelMediaReturnFollowup(id); continue; } if (!mediaReturnTimers.has(id)) armMediaReturnTimer(id); }
   if (pruneOldMemory()) saveStorage();
 }, FOLLOWUP_CHECK_INTERVAL_MS).unref();
 process.on('SIGTERM', async () => { try { await persistChain; if (pool) await pool.end(); } finally { process.exit(0); } });
