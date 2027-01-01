@@ -131,11 +131,15 @@ async function fetchImagePartsForVision(imageAttachments = [], maxAttachmentByte
         responseType: 'arraybuffer',
         timeout: 12000,
         maxContentLength: maxAttachmentBytes,
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ImpotechBot/1.0)' }
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; ImpotechBot/1.0)',
+          'Accept': 'image/*,*/*;q=0.8'
+        }
       });
       const buf = Buffer.from(r.data);
-      const mime = detectImageMimeFromBuffer(buf, r.headers?.['content-type']);
+      const mime = buf.length ? detectImageMimeFromBuffer(buf, r.headers?.['content-type']) : null;
       if (!mime) {
+        console.warn('[VISION] Downloaded attachment is not a recognized image mime, falling back to URL');
         return [
           { type: 'text', text: `বর্তমান মেসেজের গ্রাহকের ছবি ${i + 1}:` },
           { type: 'image_url', image_url: { url: imgUrl } }
@@ -145,7 +149,8 @@ async function fetchImagePartsForVision(imageAttachments = [], maxAttachmentByte
         { type: 'text', text: `বর্তমান মেসেজের গ্রাহকের ছবি ${i + 1}:` },
         { type: 'image_url', image_url: { url: `data:${mime};base64,${buf.toString('base64')}` } }
       ];
-    } catch (_) {
+    } catch (err) {
+      console.warn('[VISION] Failed to download image buffer, falling back to URL:', err.message);
       return [
         { type: 'text', text: `বর্তমান মেসেজের গ্রাহকের ছবি ${i + 1}:` },
         { type: 'image_url', image_url: { url: imgUrl } }
@@ -354,6 +359,9 @@ function getPriceReplyV2(p, opts = {}) {
 function isStockQuestion(text = '') {
   const t = defaultNormalize(text);
   if (/ব্যাটারি|ওয়ারেন্টি|গ্যারান্টি|ডেলিভারি|ফিটিং|ফিট|সকেট|কালার|warranty|delivery|fit/i.test(t)) return false;
+  if (!/স্টক|stock/i.test(t) && /ছবি|ছহবি|ফটো|ফোটো|ফটু|পিকচার|পিকস?|ইমেজ|স্ক্রিনশট|ভিডিও|ভিডিয়ো|image|photo|picture|screenshot|\bpics?\b|\bpick\b|pich|chobi|chhobi|shobi|sobi|foto|fotu|video|vdo|\bvid\b|reel|রিল|clip/i.test(t)) {
+    return false;
+  }
   return /\b(available|avilable|availble|stock|stok|in\s*stock)\b|(?:^|\s)(?:ache|ase|ace|আছে|স্টক|পাবো|পাব)(?=$|\s|[?।!])|পাওয়া\s*যাবে|pawa\s*jabe|stock\s*(?:ache|ase|ace|status)|ki\s*ki\s*(?:light|product|item)?\s*(?:ache|ase|ace)|কী\s*কী\s*(?:লাইট|পণ্য|আইটেম)\s*আছে|কি\s*কি\s*(?:লাইট|পণ্য|আইটেম)\s*আছে/i.test(t);
 }
 
@@ -392,14 +400,14 @@ function buildCatalogStockOverviewReply(products = []) {
   return lines.join('\n');
 }
 
-const CUSTOMER_SENT_MEDIA_RE = /(?:pic|pics|photo|image|video|chobi|ছবি|ফটো|ভিডিও)(?:টা|টি|গুলা|গুলো)?\s*(?:তো\s*)?(?:দিলাম|দিয়েছি|দিছি|পাঠালাম|পাঠিয়েছি|পাঠাইছি|দেখুন|দেখেন|dilam|disi|diyechi|dechi|pathalam|pathaisi|pathiyechi|dekhun|dekhen)|(?:already\s*sent|just\s*sent|i\s*sent|attached)\s*(?:the\s*)?(?:pic|photo|image|video)/i;
-const ASKING_FOR_MEDIA_RE = /(?:দেন|দাও|দিন|পাঠান|পাঠাও|দেখান|দেখাও|দেখতে\s*চাই|লাগবে|চাই|দেখব|দেখবো|send|show|give|need|want|please|plz|pls|kothay|ache\s*ki|ase\s*ki|আছে\s*কি)/i;
+const CUSTOMER_SENT_MEDIA_RE = /(?:pic|pics|pick|pich|photo|foto|fotu|image|video|chobi|chhobi|shobi|sobi|ছবি|ছহবি|ফটো|ফোটো|ফটু|পিক|ভিডিও)(?:টা|টি|গুলা|গুলো)?\s*(?:তো\s*)?(?:দিলাম|দিয়েছি|দিছি|পাঠালাম|পাঠিয়েছি|পাঠাইছি|দেখুন|দেখেন|dilam|disi|diyechi|dechi|pathalam|pathaisi|pathiyechi|dekhun|dekhen)|(?:already\s*sent|just\s*sent|i\s*sent|attached)\s*(?:the\s*)?(?:pic|photo|image|video)/i;
+const ASKING_FOR_MEDIA_RE = /(?:দেন|দাও|দিন|দিবেন|দিয়েন|দিয়েন|পাঠান|পাঠাও|পাঠাবেন|দেখান|দেখাও|দেখাবেন|দেখতে|দেখব|দেখবো|দেখা\s*যাবে|লাগবে|চাই|হবে|আছে|den|dao|din|diben|diyen|pathan|pathao|pathaben|dekhan|dekhao|dekhaben|dekhte|dekhbo|lagbe|chai|hobe|ache|ase|ace|send|show|give|need|want|please|plz|pls|kothay)/i;
 
 function getMediaTypesV2(text = '') {
   const v = defaultNormalize(text), types = [];
   if (CUSTOMER_SENT_MEDIA_RE.test(v) && !ASKING_FOR_MEDIA_RE.test(v)) return [];
   if (/ভিডিও|ভিডিয়ো|video|vdo|\bvid\b|reel|রিল|clip|ক্লিপ|অডিও\s*(?:দেন|দাও|দিন)/i.test(v)) types.push('videos');
-  if (/ছবি|ফটো|পিকচার|ইমেজ|image|photo|picture|\bpics?\b|chobi/i.test(v)) types.push('images');
+  if (/ছবি|ছহবি|ফটো|ফোটো|ফটু|পিকচার|পিকস?|ইমেজ|স্ক্রিনশট|image|photo|picture|screenshot|\bpics?\b|\bpick\b|pich|chobi|chhobi|shobi|sobi|foto|fotu/i.test(v)) types.push('images');
   return types;
 }
 
@@ -411,7 +419,7 @@ function isShortVisualReference(text = '') {
 }
 
 // -----------------------------------------------------------------------------
-// 4. Strict Catalog Scoping, Suggestions Toggle, 2-Step Follow-up & Fallback
+// 4. Strict Catalog Scoping, Suggestions Toggle, 2-Step & 1-Min Media Return Follow-up
 // -----------------------------------------------------------------------------
 function buildCatalogChoicesForAI(products = [], lockedProduct = null, lockedCategory = null, opts = {}) {
   let scoped = products;
@@ -423,6 +431,7 @@ function buildCatalogChoicesForAI(products = [], lockedProduct = null, lockedCat
   }
   const insideGazipur = Number(opts.delivery?.insideGazipur ?? 50);
   const outsideGazipur = Number(opts.delivery?.outsideGazipur ?? 100);
+  const validHttps = arr => Array.isArray(arr) ? arr.filter(u => typeof u === 'string' && /^https:\/\//i.test(u)).slice(0, 3) : [];
   return scoped.map(p => {
     const free = resolveFreeDeliveryFlag(p, opts);
     const universal = resolveUniversalFlag(p, opts);
@@ -438,6 +447,10 @@ function buildCatalogChoicesForAI(products = [], lockedProduct = null, lockedCat
       totalInsideGazipur: Number.isFinite(numPrice) ? (free ? numPrice : numPrice + insideGazipur) : null,
       totalOutsideGazipur: Number.isFinite(numPrice) ? (free ? numPrice : numPrice + outsideGazipur) : null,
       stockStatus: p.stockStatus || (p.inStock === true ? 'IN_STOCK' : 'UNKNOWN'),
+      media: {
+        images: validHttps(p?.media?.images),
+        videos: validHttps(p?.media?.videos)
+      },
       keywords: Array.isArray(p.keywords) ? p.keywords.slice(0, 8) : [],
       features: Array.isArray(p.features) ? p.features.slice(0, 6) : [],
       specifications: Array.isArray(p.specifications) ? p.specifications.slice(0, 10) : [],
@@ -514,6 +527,48 @@ function appendSalesNudge(reply, {
   }
 
   return nudge ? `${base}\n\n${nudge}` : base;
+}
+
+function buildMediaReturnFollowupMessage({
+  mediaKind = 'images',
+  activeProduct = null,
+  activeCategory = null,
+  customerState = null
+} = {}) {
+  const isEnglish = customerState?.toneProfile?.script === 'english';
+  const cat = inferCategoryFromProduct(activeProduct) || activeCategory;
+  const prodName = activeProduct ? shortName(activeProduct) : null;
+  const itemWordBn = mediaKind === 'videos' ? 'ভিডিওটা' : 'ছবিটা';
+  const itemWordEn = mediaKind === 'videos' ? 'video' : 'photo';
+
+  if (isEnglish) {
+    if (cat === 'headlight') {
+      return `Hi! Did you get a chance to check the ${itemWordEn} of ${prodName || 'our H4 Projector Headlight'}? 😊 Let me know your bike or car model if you'd like me to verify H4 fitment or share order details!`;
+    }
+    if (cat === 'angelwings') {
+      return customerState?.preferredColor
+        ? `Hi! Did you check the ${itemWordEn} of Angel Wings (${customerState.preferredColor})? 😊 Let me know if you have any questions or want to order!`
+        : `Hi! Did you check the ${itemWordEn} of our Angel Wings? 😊 We have White, Red, and Blue—let me know which color you prefer!`;
+    }
+    return `Hi! Did you get a chance to check the ${itemWordEn}${prodName ? ` of ${prodName}` : ''}? 😊 Let me know if you have any questions about fitment, price, or ordering!`;
+  }
+
+  if (cat === 'headlight') {
+    if (!customerState?.vehicleModelName) {
+      return `ভাই, ${prodName || 'H4 মিনি প্রজেক্টর হেডলাইট'}-এর ${itemWordBn} দেখেছেন কি? 😊 আপনার বাইক বা গাড়ির মডেল নাম্বারটা জানালে সরাসরি ফিট হবে কি না এখনই চেক করে দিতে পারি!`;
+    }
+    return `ভাই, ${prodName || 'H4 মিনি প্রজেক্টর হেডলাইট'}-এর ${itemWordBn} কেমন লাগল? 😊 আলো, ওয়ারেন্টি বা অর্ডার নিয়ে কোনো প্রশ্ন থাকলে জানাতে পারেন!`;
+  }
+  if (cat === 'angelwings') {
+    if (!customerState?.preferredColor) {
+      return `ভাই, এঞ্জেল উইংসের ${itemWordBn} দেখেছেন কি? 😊 সাদা, লাল ও নীল—এই ৩টি কালারের মধ্যে কোনটি আপনার পছন্দ জানাবেন!`;
+    }
+    return `ভাই, এঞ্জেল উইংস (${customerState.preferredColor})-এর ${itemWordBn} কেমন লাগল? 😊 ফিটিং বা অর্ডার নিয়ে কোনো প্রশ্ন থাকলে জানাতে পারেন!`;
+  }
+  if (cat === 'foglight') {
+    return `ভাই, ${prodName || 'ফগ লাইট'}-এর ${itemWordBn} দেখেছেন কি? 😊 আলো, ফিটিং বা অর্ডার নিয়ে কোনো প্রশ্ন থাকলে মেসেজ দিন!`;
+  }
+  return `ভাই, লাইটের ${itemWordBn} দেখেছেন কি? 😊 কোনটি পছন্দ হলো বা কোনো প্রশ্ন থাকলে জানাতে পারেন!`;
 }
 
 function buildQuickFollowupMessage({
@@ -623,6 +678,7 @@ module.exports = {
   buildCatalogChoicesForAI,
   buildOfflineCatalogFallback,
   appendSalesNudge,
+  buildMediaReturnFollowupMessage,
   buildQuickFollowupMessage,
   createMessageBatcher
 };
