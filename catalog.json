@@ -5,6 +5,242 @@
     "timeInside": "১-২ কার্যদিবস",
     "timeOutside": "২-৩ কার্যদিবস"
   },
+  "payment": {
+    "advanceRequired": false,
+    "method": "CASH_ON_DELIVERY"
+  },
+  "version": 77,
+  "updatedAt": "2027-01-02T03:39:07Z",
+  "products": [
+    {
+      "category": "বাইক এক্সেসরিজ",
+      "description": "মোটরসাইকেল এলইডি এঞ্জেল উইংস / ঈগল লাইট হলো একটি উন্নত মানের বাইক মডিফিকেশন ও সেফটি অ্যাকসেসরি। এটি রাতে ড্রাইভ করার সময় বাইকের দুই পাশে ডানার মতো চমৎকার লাইট প্রজেক্ট করে, যা বাইকের সৌন্দর্য বহুলাংশে বাড়িয়ে দেয়। পাশাপাশি রাতে পাশ থেকে আসা অন্যান্য যানবাহনের কাছে বাইকের উপস্থিতি স্পষ্টভাবে তুলে ধরে দুর্ঘটনা এড়াতে সাহায্য করে। এটি সম্পূর্ণ ওয়াটারপ্রুফ ও ডাস্টপ্রুফ, যা বৃষ্টি বা কাদা পানিতেও দীর্ঘদিন ব্যবহার উপযোগী। সব ধরনের মোটরসাইকেল ও স্কুটারে সহজে ইন্সটল করা যায়। প্রতিটি প্যাকেজে ১ জোড়া (২টি) লাইট থাকে। সাথে থাকছে ৭ দিনের রিপ্লেসমেন্ট গ্যারান্টি সুবিধা।",
+      "features": [
+        "বাইকের দুই পাশে চমৎকার ডানার মতো (Angel Wings) লাইট প্রজেক্ট করে",
+        "রাতের বেলায় রাইডিংয়ের সময় সাইড সেফটি এবং দৃশ্যমানতা নিশ্চিত করে",
+        "বৃষ্টি বা কাদাপানিতে নষ্ট না হওয়ার জন্য সম্পূর্ণ ওয়াটারপ্রুফ ও ডাস্টপ্রুফ",
+        "সব মডেলের মোটরসাইকেল এবং স্কুটারে সহজে ইনস্টলেশন সুবিধা",
+        "উন্নত মানের এলইডি আলো ও আকর্ষণীয় ৩টি কালার অপশন",
+        "৭ দিনের ডেডিকেটেড চেক ওয়ারেন্টি সুবিধা"
+      ],
+      "id": "prod_21125110",
+      "keywords": [
+        "motorcycle angel wings light",
+        "bike eagle light",
+        "dana light bike",
+        "angel wing projection led",
+        "bike modification light",
+        "waterproof bike wings light",
+        "universal motorcycle led light"
+      ],
+      "media": {
+        "images": [
+          "https://www.facebook.com/61580138349610/posts/122147550645004611/?app=fbl"
+        ],
+        "videos": [
+          "https://www.facebook.com/reel/1391152963087497/?mibextid=rS40aB7S9Ucbxw6v",
+          "https://www.facebook.com/reel/1060735563662183/?mibextid=rS40aB7S9Ucbxw6v",
+          "https://www.facebook.com/reel/1615793556717293/?mibextid=rS40aB7S9Ucbxw6v"
+        ]
+      },
+      "name": "মোটরসাইকেল এঞ্জেল উইংস,ঈগল লাইট,ডানা লাইট (Motorcycle Angel Wings Light)",
+      "price": 650,
+      "shortDescription": "বাইক মডিফিকেশন ও রাতের সেফটির জন্য চমৎকার এলইডি এঞ্জেল উইংস প্রজেকশন লাইট (১ জোড়া)। এটি বাইকের দুই পাশে আকর্ষনীয় ডানার মতো আলো প্রজেক্ট করে। সাদা, লাল ও নীল— এই ৩টি কালারে উপলব্ধ।",
+      "specifications": [
+        "Motorcycle LED Angel Wings Projection Light",
+        "পরিমাণ: ১ জোড়া (২ টি লাইট - বাম ও ডান পাশের জন্য)",
+        "উপলব্ধ কালার: White, Red, Blue",
+        "লাইটিং টাইপ: Projection LED Light",
+        "প্রোডাক্ট টাইপ: Bike Modification & Safety Light",
+        "ফিটিং: Universal (সব মোটরসাইকেল ও স্কুটারে সহজে ফিট হয়)",
+        "ডিউরেবিলিটি: Waterproof & Dustproof"
+      ],
+      "stockStatus": "IN_STOCK",
+      "tags": [
+        "Angel_Wings",
+        "Eagle_Light",
+        "Dana_Light",
+        "Bike_LED",
+        "Bike_Modification",
+        "Safety_Light",
+        "Bike_motorcycle angel wings light",
+        "bike eagle light",
+        "dana light bike",
+        "angel wing projection led",
+        "bike modification light",
+        "waterproof bike wings light",
+        "universal motorcycle led light"
+      ]
+    },
+    {
+      "category": "বাইক এক্সেসরিজ",
+      "description": "এটি একটি অত্যন্ত শক্তিশালী ৫ লেন্সের হাই-পারফর্মেন্স এলইডি স্পট/ফোগ লাইট। এতে উন্নত অপটিক্যাল এইচডি লেন্স এবং থিকেন্ড অ্যালুমিনিয়াম অ্যালয় বডি ব্যবহার করা হয়েছে, যা রাতে বা খারাপ আবহাওয়ায় দূর পর্যন্ত পরিষ্কার আলো প্রদান করে। এর ইনস্ট্যান্ট রেসপন্স ফিচারের কারণে সুইচে চাপ দেওয়ার সাথে সাথে কোনো প্রকার ডিলে ছাড়াই আলো জ্বলে ওঠে। ৫টি স্পেশাল গ্লাস লেন্সের কারণে আলো না ছড়িয়ে সোজা অনেক দূর পর্যন্ত রাস্তা আলোকিত করে। ঘন কুয়াশা, ভারী বৃষ্টি বা যেকোনো প্রতিকূল আবহাওয়ায় নিরাপদ ড্রাইভিং নিশ্চিত করতে এটি অত্যন্ত কার্যকর। পণ্যটির সাথে ২০০ দিনের রিপ্লেসমেন্ট গ্যারান্টি সুবিধা রয়েছে।",
+      "features": [
+        "ইনস্ট্যান্ট রেসপন্স - সুইচে চাপ দেওয়ার সাথে সাথেই আলো জ্বলে ওঠে",
+        "৫টি স্পেশাল এইচডি গ্লাস লেন্সের মাধ্যমে দূরপাল্লার সোজা আলো (Long Range Throw)",
+        "বৃষ্টি ও ঘন কুয়াশার মধ্যে দূর পর্যন্ত স্পষ্ট দেখার জন্য ডুয়াল কালার বিম",
+        "পেছনের হেভি অ্যালুমিনিয়াম কুলিং ফাইনের মাধ্যমে দ্রুত হিট ডিজিপেশন",
+        "প্যাকেজে মাউন্টিং ব্র্যাকেট, নাট ও বল্ট যুক্ত থাকায় সহজে ইনস্টলযোগ্য",
+        "২০০ দিনের ডেডিকেটেড চেক ওয়ারেন্টি"
+      ],
+      "id": "prod_24223966",
+      "keywords": [
+        "5 lens led spotlight",
+        "motorcycle fog light",
+        "20w bike led light",
+        "dual color fog light",
+        "ip67 waterproof bike light",
+        "12v 80v led light",
+        "high brightness bike spotlight"
+      ],
+      "media": {
+        "images": [
+          "https://www.facebook.com/share/p/1E2aVJ6wAY/"
+        ],
+        "videos": [
+          "https://www.facebook.com/share/r/1EUKMLnm7G/"
+        ]
+      },
+      "name": "​৫ লেন্স ফগ লাইট এলইডি স্পটলাইট / বাইক ফোগ লাইট (5 Lens LED Spotlight / Motorcycle Fog Light",
+      "price": 450,
+      "shortDescription": "বাইক, ই-বাইক, স্কুটার ও গাড়ির জন্য অত্যন্ত শক্তিশালী ৫ লেন্সের ২০W হাই-পারফর্মেন্স এলইডি স্পট/ফোগ লাইট। এতে রয়েছে ৩৮০০-৪২০০০ লুমেন ব্রাইটনেস, ডুয়াল কালার (সাদা ও হলুদ) আলো/পুলিশ ফ্লাশিং মোড এবং দ্রুত তাপ নিয়ন্ত্রণের জন্য থিকেন্ড অ্যালুমিনিয়াম বডি।",
+      "specifications": [
+        "লেন্স সংখ্যা: 5 HD Convex Lenses",
+        "পাওয়ার / ওয়াটেজ: 20W LED",
+        "লুমেন / ব্রাইটনেস: 3800 - 4200 Lumens",
+        "কারেন্ট: 3.75A - 4.0A",
+        "ভোল্টেজ রেঞ্জ: 12V - 80V DC",
+        "আলোর রঙ: Dual Color (White & Yellow Beam) / Flashing Mode",
+        "বডি মেটেরিয়াল: Thickened Aluminum Alloy",
+        "ওয়াটারপ্রুফ রেটিং: IP67 Waterproof & Dustproof",
+        "লাইফস্প্যান: 50,000+ Hours"
+      ],
+      "stockStatus": "IN_STOCK",
+      "tags": [
+        "5 lens led spotlight",
+        "motorcycle fog light",
+        "20w bike led light",
+        "dual color fog light",
+        "ip67 waterproof bike light",
+        "12v 80v led light",
+        "high brightness bike spotlight5Lens_LED",
+        "Bike_Fog_Light",
+        "Spotlight",
+        "Dual_Color_Light",
+        "Bike_Accessories",
+        "Waterproof_Light"
+      ]
+    },
+    {
+      "category": "বাইক এক্সেসরিজ",
+      "description": "১২ লেন্স এলইডি  স্পটলাইট / বাইক ও কার ফোগ লাইট\n​এটি একটি অত্যন্ত শক্তিশালী ১২ লেন্সের  ফোগ ও স্পটলাইট বার। মোটরসাইকেল, প্রাইভেট কার, ই-বাইক, জিপ কিংবা ট্রাকে ব্যবহারের জন্য এটি দারুণ উপযোগী।\n​প্যাকেজে যা যা থাকবে:\n​১ পিস ১২ লেন্স এলইডি লাইট বার\n​১ সেট মাউন্টিং ব্র্যাকেট, নাট ও বল্ট",
+      "features": [
+        "​১২টি বিশেষ লেন্সের কারণে সাধারণ ফোগ লাইটের তুলনায় অনেক বেশি দূর পর্যন্ত ও ছড়িয়ে আলো দেয়।",
+        "জিরো-ডিলে স্টার্ট - সুইচে চাপ দেওয়ার সাথে সাথে কোনো অপেক্ষা ছাড়াই সম্পূর্ণ আলো জ্বলে ওঠে।",
+        "খারাপ আবহাওয়ায় হলুদ আলো রাস্তার বাধা ও গর্ত স্পষ্টভাবে ফুটিয়ে তোলে।",
+        "পেছনের হেভি অ্যালুমিনিয়াম কুলিং ডিজাইন অতিরিক্ত তাপ দূর করে লাইটের আয়ু বাড়িয়ে দেয়।",
+        "সাথে দেওয়া ব্র্যাকেট ও স্ক্রু সেট দিয়ে সহজে ইনস্টল করা যায়।"
+      ],
+      "id": "prod_48703825",
+      "keywords": [
+        "12 lens led spotlight",
+        "fog light",
+        "bike fog light",
+        "car light bar",
+        "dual beam led light",
+        "ip67 waterproof bike light",
+        "40w led spotlight",
+        "high brightness fog light"
+      ],
+      "media": {
+        "images": [
+          "https://www.facebook.com/61580138349610/posts/pfbid02oqhhWLkdAZthRnDehD4CMwZdXK7rgFqtk1JporQTRjdHdLKZm3bnSNrtWkwuB6Wbl/"
+        ],
+        "videos": [
+          "https://www.facebook.com/share/r/1CVbwRVKQa/"
+        ]
+      },
+      "name": "১২ লেন্স ফগ  এলইডি  স্পটলাইট / বাইক ও কার ফোগ লাইট (12 Lens LED Spotlight)",
+      "price": 750,
+      "shortDescription": "এটি একটি অত্যন্ত শক্তিশালী ১২ লেন্সের প্রজেক্টর ফোগ ও স্পটলাইট বার। এতে উচ্চ মানসম্পন্ন এইচডি অপটিক্যাল লেন্স এবং অ্যালুমিনিয়াম বডি ব্যবহার করা হয়েছে, যা রাতে, ঘন কুয়াশা কিংবা ভারী বৃষ্টিতেও দূর পর্যন্ত আলো পৌঁছে দিয়ে নিরাপদ ড্রাইভিং নিশ্চিত করে।",
+      "specifications": [
+        "লেন্স সংখ্যা: ১২ টি এইচডি লেন্স (12 HD Convex Lenses)",
+        "পাওয়ার: ৪০ ওয়াট (40W LED)",
+        "লুমেন/ব্রাইটনেস: ৮০০০ - ৮৫০০ লুমেন",
+        "কারেন্ট: ৭.৫ অ্যাম্পিয়ার (7.5A)",
+        "ভোল্টেজ রেঞ্জ: 12V - 80V DC",
+        "আলোর রঙ: সাদা ও হলুদ (White & Yellow Dual Beam), পুলিশ মোড ও ফ্লাশিং মোড",
+        "বডি মেটেরিয়াল: থিকেন্ড অ্যালুমিনিয়াম অ্যালয় (Thickened Aluminum Material)",
+        "ওয়াটারপ্রুফ রেটিং: IP67 (Waterproof & Dustproof)",
+        "লাইফস্প্যান: ৫০,০০০+ ঘণ্টা"
+      ],
+      "stockStatus": "IN_STOCK",
+      "tags": [
+        "​১২ লেন্স ফোগ লাইট",
+        "বাইক লাইট",
+        "প্রজেক্টর লাইট",
+        "ফোগ লাইট",
+        "স্পটলাইট",
+        "বাইক এক্সেসরিজ",
+        "Fog Light"
+      ]
+    },
+    {
+      "category": "বাইক এক্সেসরিজ",
+      "description": "আপনার বাইক, কার কিংবা পিকআপের রাতের ড্রাইভিংকে আরও নিখুঁত, সুপার ব্রাইট ও নিরাপদ করতে নিয়ে এলাম ৬০ ওয়াট ও ৮০০০ লুমেন ক্ষমতার অত্যন্ত শক্তিশালী H4 LED মিনি প্রজেক্টর হেডলাইট। এতে অ্যাডভান্সড লেজার মিসাইল টাইপ স্পটলাইট লেন্স প্রযুক্তি রয়েছে, যা আলোকে ছড়িয়ে না দিয়ে সামনের রাস্তায় নিখুঁত ফোকাস নিশ্চিত করে। সাইলেন্ট কুলিং ফ্যানসহ অল-অ্যালুমিনিয়াম বডি এবং বিল্ট-ইন স্মার্ট আইসি ড্রাইভার কম বিদ্যুৎ খরচে দীর্ঘস্থায়িত্ব নিশ্চিত করে। এটি সম্পূর্ণ ওয়াটারপ্রুফ ও ডাস্টপ্রুফ। পণ্যটির সাথে পাচ্ছেন ৪০০ দিনের ডেডিকেটেড রিপ্লেসমেন্ট গ্যারান্টি সুবিধা।",
+      "features": [
+        "৮০০০ লুমেনের সুপার পাওয়ারফুল ব্রাইট আলো",
+        "অপোজিট ড্রাইভারের চোখে ধাঁধা না দিয়ে সরাসরি রাস্তায় সুনির্দিষ্ট ফোকাস",
+        "সহজ সকেট ইনস্টলেশন, আলাদা কোনো জটিল ওয়্যারিংয়ের প্রয়োজন নেই",
+        "স্মার্ট আইসি ড্রাইভার চিপ থাকায় বাইকের ব্যাটারিতে অতিরিক্ত চাপ পড়ে না",
+        "অল-অ্যালুমিনিয়াম বডি ও কুলিং ফ্যানের মাধ্যমে দ্রুত তাপ নিষ্কাশন",
+        "৪০০ দিনের রিপ্লেসমেন্ট গ্যারান্টি সুবিধা"
+      ],
+      "id": "prod_00953669",
+      "keywords": [
+        "H4 led projector light",
+        "motorcycle led headlight",
+        "car h4 bulb",
+        "6000k white light",
+        "laser spotlight bulb",
+        "waterproof led headlight"
+      ],
+      "media": {
+        "images": [
+          "https://www.facebook.com/61580138349610/posts/122155062279004611/?mibextid=rS40aB7S9Ucbxw6v"
+        ],
+        "videos": [
+          "https://www.facebook.com/reel/1222685800082877/?mibextid=rS40aB7S9Ucbxw6v"
+        ]
+      },
+      "name": "H4 LED মিনি প্রজেক্টর হেডলাইট",
+      "price": 1099,
+      "shortDescription": "বাইক, কার বা পিকআপের জন্য ৬০W power ও ৮০০০ Lumens ক্ষমতার H4 LED মিনি প্রজেক্টর হেডলাইট। এতে রয়েছে স্পটলাইট প্রজেক্টর লেন্স এবং দুটি কালার ভ্যারিয়েন্ট (সাদা+হলুদ / সাদা+সাদা)।",
+      "specifications": [
+        "পাওয়ার ও আউটপুট: 60 Watt",
+        "ব্রাইটনেস: 8000 Lumens",
+        "সকেট টাইপ: H4 Dedicated Plug-and-Play Connector",
+        "লেন্স প্রযুক্তি: Laser Missile Type Spotlight Lens",
+        "বডি মেটেরিয়াল: Full Aluminum Body with Silent Cooling Fan",
+        "ওয়াটারপ্রুফ রেটিং: Waterproof & Dustproof",
+        "ড্রাইভার: Energy-efficient Smart IC Driver",
+        "কালার ভ্যারিয়েন্ট ১: White Low Beam / Yellow High Beam",
+        "কালার ভ্যারিয়েন্ট ২: White Low Beam / White High Beam"
+      ],
+      "stockStatus": "IN_STOCK",
+      "tags": [
+        "H4_LED",
+        "Headlight",
+        "Projector_Bulb",
+        "Bike_Accessories",
+        "Car_LightingH4_LED",
+        "Headlight",
+        "Projector_Bulb",
+        "Bike_Accessories",
+        "Car_Lighting"
+      ]
+    }
+  ],
   "faqs": [
     {
       "answer": "অর্ডার করতে আপনার প্রয়োজনীয় প্রোডাক্টের নাম, পরিমাণ এবং আপনার ঠিকানা জানিয়ে দিন। আমাদের পেমেন্ট মেথড সম্পূর্ণ ক্যাশ অন ডেলিভারি। কোনো অগ্রিম (Advance) টাকা দিতে হবে না। প্রোডাক্ট হাতে পাওয়ার পর ডেলিভারি চার্জসহ টাকা পরিশোধ করবেন।",
@@ -143,7 +379,7 @@
       "category": "GENERAL",
       "id": "faq_463894",
       "keywords": [],
-      "question": "এঞ্জেল উইংস ও ফগ লাইট (12 Lens \u0026 5 Lens)-এর বক্স বিবরণ"
+      "question": "এঞ্জেল উইংস ও ফগ লাইট (12 Lens & 5 Lens)-এর বক্স বিবরণ"
     },
     {
       "answer": "​আপনার ঠিকানার ওপর ভিত্তি করে ডেলিভারির সময় নির্ধারিত হয়:\n​গাজীপুরের ভেতরে: অর্ডার কনফার্ম করার পর মাত্র ১-২ কার্যদিবসের মধ্যে আপনার হাতে পৌঁছে যাবে।\n​গাজীপুরের বাইরে / সারা বাংলাদেশে: দেশের যেকোনো প্রান্তে ডেলিভারি পেতে ২-৩ কার্যদিবস সময় লাগবে।",
@@ -354,7 +590,7 @@
       "question": "এই লাইটগুলো বাইকে লাগাতে কি আলাদা কোনো রিলে (Relay) লাগাতে হবে?"
     },
     {
-      "answer": "​লেন্স সংখ্যা: ১২ টি এইচডি লেন্স (12 HD Convex Lenses)\n​পাওয়ার: ৪০ ওয়াট (40W LED)\n​লুমেন/ব্রাইটনেস: ৮০০০ - ৮৫০০ লুমেন\n​কারেন্ট: ৭.৫ অ্যাম্পিয়ার (7.5A)\n​ভোল্টেজ রেঞ্জ: 12V - 80V DC\n​আলোর রঙ: সাদা ও হলুদ (White \u0026 Yellow Dual Beam), পুলিশ মোড ও ফ্লাশিং মোড\n​বডি মেটেরিয়াল: থিকেন্ড অ্যালুমিনিয়াম অ্যালয় (Thickened Aluminum Material)\n​ওয়াটারপ্রুফ রেটিং: IP67 (Waterproof \u0026 Dustproof)\n​লাইফস্প্যান: ৫০,০০০+ ঘণ্টা",
+      "answer": "​লেন্স সংখ্যা: ১২ টি এইচডি লেন্স (12 HD Convex Lenses)\n​পাওয়ার: ৪০ ওয়াট (40W LED)\n​লুমেন/ব্রাইটনেস: ৮০০০ - ৮৫০০ লুমেন\n​কারেন্ট: ৭.৫ অ্যাম্পিয়ার (7.5A)\n​ভোল্টেজ রেঞ্জ: 12V - 80V DC\n​আলোর রঙ: সাদা ও হলুদ (White & Yellow Dual Beam), পুলিশ মোড ও ফ্লাশিং মোড\n​বডি মেটেরিয়াল: থিকেন্ড অ্যালুমিনিয়াম অ্যালয় (Thickened Aluminum Material)\n​ওয়াটারপ্রুফ রেটিং: IP67 (Waterproof & Dustproof)\n​লাইফস্প্যান: ৫০,০০০+ ঘণ্টা",
       "category": "GENERAL",
       "id": "faq_958460",
       "keywords": [
@@ -364,7 +600,7 @@
       "question": "১২ লেন্স ফগ লাইটের টেকনিক্যাল স্পেসিফিকেশন ও ফিচারগুলো কী কী?"
     },
     {
-      "answer": "​লেন্স সংখ্যা: 5 HD Convex Lenses\n​পাওয়ার / ওয়াটেজ: 20W LED\n​লুমেন / ব্রাইটনেস: 3800 - 4200 Lumens\n​কারেন্ট: 3.75A - 4.0A\n​ভোল্টেজ রেঞ্জ: 12V - 80V DC\n​আলোর রঙ: Dual Color (White \u0026 Yellow Beam) / Flashing Mode\n​বডি মেটেরিয়াল: Thickened Aluminum Alloy\n​ওয়াটারপ্রুফ রেটিং: IP67 Waterproof \u0026 Dustproof\n​লাইফস্প্যান: 50,000+ Hours",
+      "answer": "​লেন্স সংখ্যা: 5 HD Convex Lenses\n​পাওয়ার / ওয়াটেজ: 20W LED\n​লুমেন / ব্রাইটনেস: 3800 - 4200 Lumens\n​কারেন্ট: 3.75A - 4.0A\n​ভোল্টেজ রেঞ্জ: 12V - 80V DC\n​আলোর রঙ: Dual Color (White & Yellow Beam) / Flashing Mode\n​বডি মেটেরিয়াল: Thickened Aluminum Alloy\n​ওয়াটারপ্রুফ রেটিং: IP67 Waterproof & Dustproof\n​লাইফস্প্যান: 50,000+ Hours",
       "category": "GENERAL",
       "id": "faq_085136",
       "keywords": [
@@ -872,242 +1108,34 @@
       "id": "faq_128435",
       "keywords": [],
       "question": "অ্যাঞ্জেল উইংস লাইটের দাম কি বেড়েছে?\n​এঞ্জেল উইংস (ডানা লাইট) আগে যে দামে ছিল এখন কি সেই দাম নেই?\n​অ্যাঞ্জেল উইংস লাইটের বর্তমান দাম কত?\n​আপনারা কি অ্যাঞ্জেল উইংস লাইটের প্রাইস আপডেট করেছেন?\n​অ্যাঞ্জেল উইংস লাইট সম্পর্কে বিস্তারিত ও বর্তমান প্রাইস জানতে চাই।\n​Angel wings light price update koto?"
+    },
+    {
+      "answer": "হ্যাঁ,  আপনার বাইকে আমাদের H4 মিনি প্রজেক্টর LED হেডলাইটটি ফিটিং হবে। তবে ফিটমেন্টের সময় দুটি বিষয় খেয়াল রাখবেন:\n১. বাইকের লাইন AC হলে (ইঞ্জিন চালু করলে আলো জ্বলে) অবশ্যই ব্যাটারি থেকে DC কানেকশন করে নিতে হবে।\n২. এর লেন্সের ব্যাস ৩৭ মিমি—তাই রিফ্লেক্টরের ভেতরে ক্যাপ/ছাতা থাকলে বা ছিদ্র ছোট হলে মেকানিকের মাধ্যমে সামান্য অ্যাডজাস্ট করে বসাতে হবে।",
+      "category": "GENERAL",
+      "id": "faq_965505",
+      "keywords": [],
+      "question": "Pulsar 150, Pulsar 150 Single Disc, Twin Disc, Classic, UG3, UG4, Neon-এ কি হবে?\n​Pulsar 135 LS, Pulsar NS160 (হ্যালোজেন), Pulsar NS125-এ হবে?\n​Discover 100, Discover 100M, Discover 110, Discover 125, Discover 125 ST, Discover 125M, Discover 135, Discover 150-এ লাগবে?\n​Avenger 150, Avenger 160 Street, Avenger 220 Cruise, Street-এ হবে?\n​Platina 100 ES, Platina 110, CT 100 ES, CT 100B, Bajaj V15, V12-এ লাগবে?\n​Apache RTR 150, Apache RTR 160 2V, Apache RTR 160 4V (পুরনো হ্যালোজেন)-এ হবে?\n​TVS Metro 100, Metro Plus 110, Stryker 125, Radeon 110, Max 125, Max4R, Sport 100, Star City+, Phoenix 125, Wego 110, Jupiter 110-এ লাগবে?\n​Yamaha FZ16, FZ-S V1, FZ-S V2 (Fi), Saluto 125, SZ-RR V2, YBR 125, Crux-এ হবে?\n​Suzuki Gixxer 155 (২০১৫-২০১৯ হ্যালোজেন), Gixxer SF 155 (২০১৫-২০১৯), GSX 125, Hayate 110, Hayate EP, Samurai 150, SlingShot, Intruder 150, Access 125-এ লাগবে?\n​Hero Splendor+, Splendor Pro, Splendor iSmart 110, Super Splendor 125, HF Deluxe, Passion Pro, Passion XPro, Glamour 125, Ignitor 125, Hunk 150, Hunk 150R, Achiever 150, CBZ Xtreme, Xtreme Sports, Karizma R, Karizma ZMR, Pleasure, Maestro Edge-এ হবে?\n​Honda Livo 110, Dream 110, CD 110 Dream, Dream Neo, CB Shine 125, CB Shine SP, CB Trigger 150, CB Unicorn 150, CB Unicorn 160, CB Hornet 160R (হ্যালোজেন), CBR 150R (পুরনো হ্যালোজেন)-এ লাগবে?\n​Royal Enfield Classic 350, Bullet 350, Hunter 350, Meteor 350-এ হবে?\n​Lifan KP 150, KP 165, Victor R 125, KPS 150, Xpect 150-এ লাগবে?\n​Runner Knight Rider 150, Turbo 125, Bullet 100, Royal+ 110, AD80S-এ হবে?\n​Keeway RKS 100, RKS 125, RKS 150, Superlight 150, K-Light-এ লাগবে?\n​Haojue KA 135, Cool 150, TR 150-এ হবে?"
+    },
+    {
+      "answer": "হ্যাঁ স্যার, আপনার বাইকে এটি ফিটিং হবে। তবে এটি ডুয়েল হেডলাইট বাইক হওয়ায় আপনার ২ পিস (১ জোড়া) লাইট লাগবে। AC লাইন হলে DC কানেকশন করে নিতে হবে এবং রিফ্লেক্টরে ৩৭ মিমি লেন্সের জন্য সামান্য অ্যাডজাস্টমেন্ট লাগতে পারে।",
+      "category": "GENERAL",
+      "id": "faq_044774",
+      "keywords": [],
+      "question": "Yamaha Fazer V1-এ হবে?\n​Yamaha Fazer V2 Fi-এ লাগবে?\n​YZF-R15 V1, R15 V1-এ হবে?\n​R15 V2, R15S-এ লাগবে?"
+    },
+    {
+      "answer": "স্যার, আপনার বাইকের মডেলের পুরনো হ্যালোজেন ও নতুন ফ্যাক্টরি LED—দুটি ভার্সনই আছে। আপনার বাইকটি যদি হ্যালোজেন বাল্বের হয়, তবে এটি ফিটিং হবে (AC হলে DC কানেকশন ও ৩৭ মিমি স্পেস অ্যাডজাস্ট করতে হতে পারে)। আর যদি ফ্যাক্টরি সিল্ড LED হয়, তবে এটি লাগবে না।",
+      "category": "GENERAL",
+      "id": "faq_078167",
+      "keywords": [],
+      "question": "Apache RTR 160 4V-এ হবে?\n​Hornet 160R-এ লাগবে?\n​Gixxer 155 / Gixxer SF-এ হবে?\n​Pulsar NS160-এ লাগবে?\n​CBR 150R-এ হবে?"
+    },
+    {
+      "answer": "দুঃখিত স্যার, এই বাইকটিতে আমাদের H4 মিনি প্রজেক্টর LED হেডলাইটটি সরাসরি ফিটিং হবে না (ফ্যাক্টরি সিল্ড LED অথবা ভিন্ন সকেট যেমন H7/BA20d হওয়ার কারণে)।",
+      "category": "GENERAL",
+      "id": "faq_119888",
+      "keywords": [],
+      "question": "Bajaj Pulsar N160, N250, F250, Dominar, নতুন LED NS160-এ হবে?\n​TVS Raider 125, নতুন RTR 160 4V LED/XConnect, Ntorq 125-এ লাগবে?\n​Yamaha FZ-S V3, FZ-S V4, FZ-X, R15 V3, R15 V4, R15M, MT-15-এ হবে?\n​Suzuki নতুন Gixxer 155 Fi ABS (২০১৯+), নতুন Gixxer SF (২০১৯+), Gixxer 250, GSX-R150, GSX-S150, Bandit 150, Burgman Street-এ লাগবে?\n​Honda SP 125, X-Blade 160, Hornet 2.0, CB150R ExMotion, CB150R Streetfire, নতুন CBR 150R (২০১৬+ LED)-এ হবে?\n​Hero Thriller 160R, Xtreme 160R 4V, XPulse 200 LED, Karizma XMR-এ লাগবে?\n​Lifan KPR, KPT, KPV, K19 (LED), Haojue DR 160-এ হবে?\n​Bajaj Pulsar 220F-এ লাগবে?\n​পুরনো Bajaj Boxer, পুরনো CT100 রাউন্ড লাইট, Runner Kite+-এ হবে?"
     }
-  ],
-  "payment": {
-    "advanceRequired": false,
-    "method": "CASH_ON_DELIVERY"
-  },
-  "products": [
-    {
-      "category": "বাইক এক্সেসরিজ",
-      "description": "মোটরসাইকেল এলইডি এঞ্জেল উইংস / ঈগল লাইট হলো একটি উন্নত মানের বাইক মডিফিকেশন ও সেফটি অ্যাকসেসরি। এটি রাতে ড্রাইভ করার সময় বাইকের দুই পাশে ডানার মতো চমৎকার লাইট প্রজেক্ট করে, যা বাইকের সৌন্দর্য বহুলাংশে বাড়িয়ে দেয়। পাশাপাশি রাতে পাশ থেকে আসা অন্যান্য যানবাহনের কাছে বাইকের উপস্থিতি স্পষ্টভাবে তুলে ধরে দুর্ঘটনা এড়াতে সাহায্য করে। এটি সম্পূর্ণ ওয়াটারপ্রুফ ও ডাস্টপ্রুফ, যা বৃষ্টি বা কাদা পানিতেও দীর্ঘদিন ব্যবহার উপযোগী। সব ধরনের মোটরসাইকেল ও স্কুটারে সহজে ইন্সটল করা যায়। প্রতিটি প্যাকেজে ১ জোড়া (২টি) লাইট থাকে। সাথে থাকছে ৭ দিনের রিপ্লেসমেন্ট গ্যারান্টি সুবিধা।",
-      "features": [
-        "বাইকের দুই পাশে চমৎকার ডানার মতো (Angel Wings) লাইট প্রজেক্ট করে",
-        "রাতের বেলায় রাইডিংয়ের সময় সাইড সেফটি এবং দৃশ্যমানতা নিশ্চিত করে",
-        "বৃষ্টি বা কাদাপানিতে নষ্ট না হওয়ার জন্য সম্পূর্ণ ওয়াটারপ্রুফ ও ডাস্টপ্রুফ",
-        "সব মডেলের মোটরসাইকেল এবং স্কুটারে সহজে ইনস্টলেশন সুবিধা",
-        "উন্নত মানের এলইডি আলো ও আকর্ষণীয় ৩টি কালার অপশন",
-        "৭ দিনের ডেডিকেটেড চেক ওয়ারেন্টি সুবিধা"
-      ],
-      "id": "prod_21125110",
-      "keywords": [
-        "motorcycle angel wings light",
-        "bike eagle light",
-        "dana light bike",
-        "angel wing projection led",
-        "bike modification light",
-        "waterproof bike wings light",
-        "universal motorcycle led light"
-      ],
-      "media": {
-        "images": [
-          "https://www.facebook.com/61580138349610/posts/122147550645004611/?app\u003dfbl"
-        ],
-        "videos": [
-          "https://www.facebook.com/reel/1391152963087497/?mibextid\u003drS40aB7S9Ucbxw6v",
-          "https://www.facebook.com/reel/1060735563662183/?mibextid\u003drS40aB7S9Ucbxw6v",
-          "https://www.facebook.com/reel/1615793556717293/?mibextid\u003drS40aB7S9Ucbxw6v"
-        ]
-      },
-      "name": "মোটরসাইকেল এঞ্জেল উইংস,ঈগল লাইট,ডানা লাইট (Motorcycle Angel Wings Light)",
-      "price": 650.0,
-      "shortDescription": "বাইক মডিফিকেশন ও রাতের সেফটির জন্য চমৎকার এলইডি এঞ্জেল উইংস প্রজেকশন লাইট (১ জোড়া)। এটি বাইকের দুই পাশে আকর্ষনীয় ডানার মতো আলো প্রজেক্ট করে। সাদা, লাল ও নীল— এই ৩টি কালারে উপলব্ধ।",
-      "specifications": [
-        "Motorcycle LED Angel Wings Projection Light",
-        "পরিমাণ: ১ জোড়া (২ টি লাইট - বাম ও ডান পাশের জন্য)",
-        "উপলব্ধ কালার: White, Red, Blue",
-        "লাইটিং টাইপ: Projection LED Light",
-        "প্রোডাক্ট টাইপ: Bike Modification \u0026 Safety Light",
-        "ফিটিং: Universal (সব মোটরসাইকেল ও স্কুটারে সহজে ফিট হয়)",
-        "ডিউরেবিলিটি: Waterproof \u0026 Dustproof"
-      ],
-      "stockStatus": "IN_STOCK",
-      "tags": [
-        "Angel_Wings",
-        "Eagle_Light",
-        "Dana_Light",
-        "Bike_LED",
-        "Bike_Modification",
-        "Safety_Light",
-        "Bike_motorcycle angel wings light",
-        "bike eagle light",
-        "dana light bike",
-        "angel wing projection led",
-        "bike modification light",
-        "waterproof bike wings light",
-        "universal motorcycle led light"
-      ]
-    },
-    {
-      "category": "বাইক এক্সেসরিজ",
-      "description": "এটি একটি অত্যন্ত শক্তিশালী ৫ লেন্সের হাই-পারফর্মেন্স এলইডি স্পট/ফোগ লাইট। এতে উন্নত অপটিক্যাল এইচডি লেন্স এবং থিকেন্ড অ্যালুমিনিয়াম অ্যালয় বডি ব্যবহার করা হয়েছে, যা রাতে বা খারাপ আবহাওয়ায় দূর পর্যন্ত পরিষ্কার আলো প্রদান করে। এর ইনস্ট্যান্ট রেসপন্স ফিচারের কারণে সুইচে চাপ দেওয়ার সাথে সাথে কোনো প্রকার ডিলে ছাড়াই আলো জ্বলে ওঠে। ৫টি স্পেশাল গ্লাস লেন্সের কারণে আলো না ছড়িয়ে সোজা অনেক দূর পর্যন্ত রাস্তা আলোকিত করে। ঘন কুয়াশা, ভারী বৃষ্টি বা যেকোনো প্রতিকূল আবহাওয়ায় নিরাপদ ড্রাইভিং নিশ্চিত করতে এটি অত্যন্ত কার্যকর। পণ্যটির সাথে ২০০ দিনের রিপ্লেসমেন্ট গ্যারান্টি সুবিধা রয়েছে।",
-      "features": [
-        "ইনস্ট্যান্ট রেসপন্স - সুইচে চাপ দেওয়ার সাথে সাথেই আলো জ্বলে ওঠে",
-        "৫টি স্পেশাল এইচডি গ্লাস লেন্সের মাধ্যমে দূরপাল্লার সোজা আলো (Long Range Throw)",
-        "বৃষ্টি ও ঘন কুয়াশার মধ্যে দূর পর্যন্ত স্পষ্ট দেখার জন্য ডুয়াল কালার বিম",
-        "পেছনের হেভি অ্যালুমিনিয়াম কুলিং ফাইনের মাধ্যমে দ্রুত হিট ডিজিপেশন",
-        "প্যাকেজে মাউন্টিং ব্র্যাকেট, নাট ও বল্ট যুক্ত থাকায় সহজে ইনস্টলযোগ্য",
-        "২০০ দিনের ডেডিকেটেড চেক ওয়ারেন্টি"
-      ],
-      "id": "prod_24223966",
-      "keywords": [
-        "5 lens led spotlight",
-        "motorcycle fog light",
-        "20w bike led light",
-        "dual color fog light",
-        "ip67 waterproof bike light",
-        "12v 80v led light",
-        "high brightness bike spotlight"
-      ],
-      "media": {
-        "images": [
-          "https://www.facebook.com/share/p/1E2aVJ6wAY/"
-        ],
-        "videos": [
-          "https://www.facebook.com/share/r/1EUKMLnm7G/"
-        ]
-      },
-      "name": "​৫ লেন্স ফগ লাইট এলইডি স্পটলাইট / বাইক ফোগ লাইট (5 Lens LED Spotlight / Motorcycle Fog Light",
-      "price": 450.0,
-      "shortDescription": "বাইক, ই-বাইক, স্কুটার ও গাড়ির জন্য অত্যন্ত শক্তিশালী ৫ লেন্সের ২০W হাই-পারফর্মেন্স এলইডি স্পট/ফোগ লাইট। এতে রয়েছে ৩৮০০-৪২০০০ লুমেন ব্রাইটনেস, ডুয়াল কালার (সাদা ও হলুদ) আলো/পুলিশ ফ্লাশিং মোড এবং দ্রুত তাপ নিয়ন্ত্রণের জন্য থিকেন্ড অ্যালুমিনিয়াম বডি।",
-      "specifications": [
-        "লেন্স সংখ্যা: 5 HD Convex Lenses",
-        "পাওয়ার / ওয়াটেজ: 20W LED",
-        "লুমেন / ব্রাইটনেস: 3800 - 4200 Lumens",
-        "কারেন্ট: 3.75A - 4.0A",
-        "ভোল্টেজ রেঞ্জ: 12V - 80V DC",
-        "আলোর রঙ: Dual Color (White \u0026 Yellow Beam) / Flashing Mode",
-        "বডি মেটেরিয়াল: Thickened Aluminum Alloy",
-        "ওয়াটারপ্রুফ রেটিং: IP67 Waterproof \u0026 Dustproof",
-        "লাইফস্প্যান: 50,000+ Hours"
-      ],
-      "stockStatus": "IN_STOCK",
-      "tags": [
-        "5 lens led spotlight",
-        "motorcycle fog light",
-        "20w bike led light",
-        "dual color fog light",
-        "ip67 waterproof bike light",
-        "12v 80v led light",
-        "high brightness bike spotlight5Lens_LED",
-        "Bike_Fog_Light",
-        "Spotlight",
-        "Dual_Color_Light",
-        "Bike_Accessories",
-        "Waterproof_Light"
-      ]
-    },
-    {
-      "category": "বাইক এক্সেসরিজ",
-      "description": "১২ লেন্স এলইডি  স্পটলাইট / বাইক ও কার ফোগ লাইট\n​এটি একটি অত্যন্ত শক্তিশালী ১২ লেন্সের  ফোগ ও স্পটলাইট বার। মোটরসাইকেল, প্রাইভেট কার, ই-বাইক, জিপ কিংবা ট্রাকে ব্যবহারের জন্য এটি দারুণ উপযোগী।\n​প্যাকেজে যা যা থাকবে:\n​১ পিস ১২ লেন্স এলইডি লাইট বার\n​১ সেট মাউন্টিং ব্র্যাকেট, নাট ও বল্ট",
-      "features": [
-        "​১২টি বিশেষ লেন্সের কারণে সাধারণ ফোগ লাইটের তুলনায় অনেক বেশি দূর পর্যন্ত ও ছড়িয়ে আলো দেয়।",
-        "জিরো-ডিলে স্টার্ট - সুইচে চাপ দেওয়ার সাথে সাথে কোনো অপেক্ষা ছাড়াই সম্পূর্ণ আলো জ্বলে ওঠে।",
-        "খারাপ আবহাওয়ায় হলুদ আলো রাস্তার বাধা ও গর্ত স্পষ্টভাবে ফুটিয়ে তোলে।",
-        "পেছনের হেভি অ্যালুমিনিয়াম কুলিং ডিজাইন অতিরিক্ত তাপ দূর করে লাইটের আয়ু বাড়িয়ে দেয়।",
-        "সাথে দেওয়া ব্র্যাকেট ও স্ক্রু সেট দিয়ে সহজে ইনস্টল করা যায়।"
-      ],
-      "id": "prod_48703825",
-      "keywords": [
-        "12 lens led spotlight",
-        "fog light",
-        "bike fog light",
-        "car light bar",
-        "dual beam led light",
-        "ip67 waterproof bike light",
-        "40w led spotlight",
-        "high brightness fog light"
-      ],
-      "media": {
-        "images": [
-          "https://www.facebook.com/61580138349610/posts/pfbid02oqhhWLkdAZthRnDehD4CMwZdXK7rgFqtk1JporQTRjdHdLKZm3bnSNrtWkwuB6Wbl/"
-        ],
-        "videos": [
-          "https://www.facebook.com/share/r/1CVbwRVKQa/"
-        ]
-      },
-      "name": "১২ লেন্স ফগ  এলইডি  স্পটলাইট / বাইক ও কার ফোগ লাইট (12 Lens LED Spotlight)",
-      "price": 750.0,
-      "shortDescription": "এটি একটি অত্যন্ত শক্তিশালী ১২ লেন্সের প্রজেক্টর ফোগ ও স্পটলাইট বার। এতে উচ্চ মানসম্পন্ন এইচডি অপটিক্যাল লেন্স এবং অ্যালুমিনিয়াম বডি ব্যবহার করা হয়েছে, যা রাতে, ঘন কুয়াশা কিংবা ভারী বৃষ্টিতেও দূর পর্যন্ত আলো পৌঁছে দিয়ে নিরাপদ ড্রাইভিং নিশ্চিত করে।",
-      "specifications": [
-        "লেন্স সংখ্যা: ১২ টি এইচডি লেন্স (12 HD Convex Lenses)",
-        "পাওয়ার: ৪০ ওয়াট (40W LED)",
-        "লুমেন/ব্রাইটনেস: ৮০০০ - ৮৫০০ লুমেন",
-        "কারেন্ট: ৭.৫ অ্যাম্পিয়ার (7.5A)",
-        "ভোল্টেজ রেঞ্জ: 12V - 80V DC",
-        "আলোর রঙ: সাদা ও হলুদ (White \u0026 Yellow Dual Beam), পুলিশ মোড ও ফ্লাশিং মোড",
-        "বডি মেটেরিয়াল: থিকেন্ড অ্যালুমিনিয়াম অ্যালয় (Thickened Aluminum Material)",
-        "ওয়াটারপ্রুফ রেটিং: IP67 (Waterproof \u0026 Dustproof)",
-        "লাইফস্প্যান: ৫০,০০০+ ঘণ্টা"
-      ],
-      "stockStatus": "IN_STOCK",
-      "tags": [
-        "​১২ লেন্স ফোগ লাইট",
-        "বাইক লাইট",
-        "প্রজেক্টর লাইট",
-        "ফোগ লাইট",
-        "স্পটলাইট",
-        "বাইক এক্সেসরিজ",
-        "Fog Light"
-      ]
-    },
-    {
-      "category": "বাইক এক্সেসরিজ",
-      "description": "আপনার বাইক, কার কিংবা পিকআপের রাতের ড্রাইভিংকে আরও নিখুঁত, সুপার ব্রাইট ও নিরাপদ করতে নিয়ে এলাম ৬০ ওয়াট ও ৮০০০ লুমেন ক্ষমতার অত্যন্ত শক্তিশালী H4 LED মিনি প্রজেক্টর হেডলাইট। এতে অ্যাডভান্সড লেজার মিসাইল টাইপ স্পটলাইট লেন্স প্রযুক্তি রয়েছে, যা আলোকে ছড়িয়ে না দিয়ে সামনের রাস্তায় নিখুঁত ফোকাস নিশ্চিত করে। সাইলেন্ট কুলিং ফ্যানসহ অল-অ্যালুমিনিয়াম বডি এবং বিল্ট-ইন স্মার্ট আইসি ড্রাইভার কম বিদ্যুৎ খরচে দীর্ঘস্থায়িত্ব নিশ্চিত করে। এটি সম্পূর্ণ ওয়াটারপ্রুফ ও ডাস্টপ্রুফ। পণ্যটির সাথে পাচ্ছেন ৪০০ দিনের ডেডিকেটেড রিপ্লেসমেন্ট গ্যারান্টি সুবিধা।",
-      "features": [
-        "৮০০০ লুমেনের সুপার পাওয়ারফুল ব্রাইট আলো",
-        "অপোজিট ড্রাইভারের চোখে ধাঁধা না দিয়ে সরাসরি রাস্তায় সুনির্দিষ্ট ফোকাস",
-        "সহজ সকেট ইনস্টলেশন, আলাদা কোনো জটিল ওয়্যারিংয়ের প্রয়োজন নেই",
-        "স্মার্ট আইসি ড্রাইভার চিপ থাকায় বাইকের ব্যাটারিতে অতিরিক্ত চাপ পড়ে না",
-        "অল-অ্যালুমিনিয়াম বডি ও কুলিং ফ্যানের মাধ্যমে দ্রুত তাপ নিষ্কাশন",
-        "৪০০ দিনের রিপ্লেসমেন্ট গ্যারান্টি সুবিধা"
-      ],
-      "id": "prod_00953669",
-      "keywords": [
-        "H4 led projector light",
-        "motorcycle led headlight",
-        "car h4 bulb",
-        "6000k white light",
-        "laser spotlight bulb",
-        "waterproof led headlight"
-      ],
-      "media": {
-        "images": [
-          "https://www.facebook.com/61580138349610/posts/122155062279004611/?mibextid\u003drS40aB7S9Ucbxw6v"
-        ],
-        "videos": [
-          "https://www.facebook.com/reel/1222685800082877/?mibextid\u003drS40aB7S9Ucbxw6v"
-        ]
-      },
-      "name": "H4 LED মিনি প্রজেক্টর হেডলাইট",
-      "price": 1099.0,
-      "shortDescription": "বাইক, কার বা পিকআপের জন্য ৬০W power ও ৮০০০ Lumens ক্ষমতার H4 LED মিনি প্রজেক্টর হেডলাইট। এতে রয়েছে স্পটলাইট প্রজেক্টর লেন্স এবং দুটি কালার ভ্যারিয়েন্ট (সাদা+হলুদ / সাদা+সাদা)।",
-      "specifications": [
-        "পাওয়ার ও আউটপুট: 60 Watt",
-        "ব্রাইটনেস: 8000 Lumens",
-        "সকেট টাইপ: H4 Dedicated Plug-and-Play Connector",
-        "লেন্স প্রযুক্তি: Laser Missile Type Spotlight Lens",
-        "বডি মেটেরিয়াল: Full Aluminum Body with Silent Cooling Fan",
-        "ওয়াটারপ্রুফ রেটিং: Waterproof \u0026 Dustproof",
-        "ড্রাইভার: Energy-efficient Smart IC Driver",
-        "কালার ভ্যারিয়েন্ট ১: White Low Beam / Yellow High Beam",
-        "কালার ভ্যারিয়েন্ট ২: White Low Beam / White High Beam"
-      ],
-      "stockStatus": "IN_STOCK",
-      "tags": [
-        "H4_LED",
-        "Headlight",
-        "Projector_Bulb",
-        "Bike_Accessories",
-        "Car_LightingH4_LED",
-        "Headlight",
-        "Projector_Bulb",
-        "Bike_Accessories",
-        "Car_Lighting"
-      ]
-    }
-  ],
-  "updatedAt": "2027-01-01T11:14:20Z",
-  "version": 76
+  ]
 }
